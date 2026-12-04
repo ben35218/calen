@@ -17,6 +17,7 @@ import {
   markNudgePrompted,
   noteInterruption,
   nudgeAlertContent,
+  passkeyNudgeFailureMessage,
   pickSecurityNudge,
   recordAppOpen,
   resetInterruptionForTest,
@@ -137,5 +138,19 @@ describe('alert wording', () => {
     // Deliberately no personal name and no "just joined" framing — the newest
     // member may be exactly who the user should not hand recovery power to.
     expect(message).not.toMatch(/joined/i);
+  });
+});
+
+describe('passkey failure copy', () => {
+  it('Face ID off for Calen gets Settings steps, without the TestFlight caveat', () => {
+    const msg = passkeyNudgeFailureMessage(
+      new Error('BiometricException: Biometrics must be enabled'),
+    );
+    expect(msg).toContain('Settings › Calen');
+    expect(msg).not.toMatch(/TestFlight/);
+  });
+
+  it('other failures keep the TestFlight caveat', () => {
+    expect(passkeyNudgeFailureMessage(new Error('boom'))).toMatch(/^boom[\s\S]*TestFlight/);
   });
 });
