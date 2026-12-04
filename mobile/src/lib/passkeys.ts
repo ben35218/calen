@@ -16,12 +16,25 @@ import { loadHouseholdCrypto } from '@household/crypto/adapters/native';
 import { authApi, type PasskeyChallenge } from '../api';
 import { PASSKEY_RP_ID } from '../config';
 import type { PasskeyPrfHint } from './passkeyHints';
+import { PasskeyBiometricsOffError, isBiometricsOffError } from './passkeyErrors';
 
 export function passkeysSupported(): boolean {
   try {
     return passkeys.isSupported();
   } catch {
     return false; // Expo Go / module not linked yet
+  }
+}
+
+export { BIOMETRICS_OFF_MESSAGE, PasskeyBiometricsOffError, isBiometricsOffError } from './passkeyErrors';
+
+// Run a native ceremony, rethrowing the biometrics refusal in friendly form.
+async function ceremony<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    if (isBiometricsOffError(e)) throw new PasskeyBiometricsOffError();
+    throw e;
   }
 }
 
@@ -39,10 +52,12 @@ export async function createPasskeyWithPrf(opts: {
   prfSalt: string; // base64url
 }): Promise<CreatedPasskey | null> {
   const { data: options } = await authApi.passkeyRegisterOptions();
-  const res = await passkeys.create({
-    ...(options as any),
-    extensions: { ...(options as any).extensions, prf: { eval: { first: opts.prfSalt } } },
-  });
+  const res = await ceremony(() =>
+    passkeys.create({
+      ...(options as any),
+      extensions: { ...(options as any).extensions, prf: { eval: { first: opts.prfSalt } } },
+    }),
+  );
   if (!res) return null;
   await authApi.passkeyRegister(res);
   const prf = (res.clientExtensionResults as any)?.prf;
@@ -71,17 +86,19 @@ export async function assertPasskeyForLogin(
   prfOutput: string | null;
 } | null> {
   const withSalts = ch.allowCredentials.filter((c) => c.prfSalt);
-  const res = await passkeys.get({
-    challenge: ch.challenge,
-    rpId: ch.rpId || PASSKEY_RP_ID,
-    allowCredentials: ch.allowCredentials.map((c) => ({ id: c.id, type: 'public-key' as const })),
-    userVerification: 'required',
-    extensions: withSalts.length
-      ? { prf: { evalByCredential: Object.fromEntries(withSalts.map((c) => [c.id, { first: c.prfSalt as string }])) } }
-      : hint
-        ? { prf: { eval: { first: hint.prfSalt } } }
-        : undefined,
-  });
+  const res = await ceremony(() =>
+    passkeys.get({
+      challenge: ch.challenge,
+      rpId: ch.rpId || PASSKEY_RP_ID,
+      allowCredentials: ch.allowCredentials.map((c) => ({ id: c.id, type: 'public-key' as const })),
+      userVerification: 'required',
+      extensions: withSalts.length
+        ? { prf: { evalByCredential: Object.fromEntries(withSalts.map((c) => [c.id, { first: c.prfSalt as string }])) } }
+        : hint
+          ? { prf: { eval: { first: hint.prfSalt } } }
+          : undefined,
+    }),
+  );
   if (!res) return null;
   const prf = (res.clientExtensionResults as any)?.prf;
   const first = prf?.results?.first;
@@ -100,15 +117,17 @@ export async function getPrfForCredentials(
 ): Promise<{ credentialId: string; prfOutput: string } | null> {
   if (!creds.length) return null;
   const crypto = await loadHouseholdCrypto();
-  const res = await passkeys.get({
-    challenge: crypto.b64(crypto.randomBytes(32)),
-    rpId: PASSKEY_RP_ID,
-    allowCredentials: creds.map((c) => ({ id: c.credentialId, type: 'public-key' as const })),
-    userVerification: 'required',
-    extensions: {
-      prf: { evalByCredential: Object.fromEntries(creds.map((c) => [c.credentialId, { first: c.prfSalt }])) },
-    },
-  });
+  const res = await ceremony(() =>
+    passkeys.get({
+      challenge: crypto.b64(crypto.randomBytes(32)),
+      rpId: PASSKEY_RP_ID,
+      allowCredentials: creds.map((c) => ({ id: c.credentialId, type: 'public-key' as const })),
+      userVerification: 'required',
+      extensions: {
+        prf: { evalByCredential: Object.fromEntries(creds.map((c) => [c.credentialId, { first: c.prfSalt }])) },
+      },
+    }),
+  );
   if (!res) return null;
   const prf = (res.clientExtensionResults as any)?.prf;
   const first = prf?.results?.first;

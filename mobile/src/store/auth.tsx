@@ -13,7 +13,7 @@ import {
   holdRecoveryCode, releaseRecoveryCode, clearRecoveryCode, setSealAuthor,
   subscribeKeysReady, subscribeHouseholdChanged, rememberSessionPassword, getHDK,
 } from '../lib/e2ee';
-import { passkeysSupported, assertPasskeyForLogin } from '../lib/passkeys';
+import { passkeysSupported, assertPasskeyForLogin, isBiometricsOffError, PasskeyBiometricsOffError } from '../lib/passkeys';
 import { latestPasskeyHint } from '../lib/passkeyHints';
 import { maintainKeyHygiene } from '../lib/dropMigration';
 import { ensureSharedCalendarKeys } from '../lib/calendarKeys';
@@ -510,9 +510,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       holdRecoveryCode();
       await initE2EE(secret);
       let enrolled = false;
+      let biometricsOff = false;
       try {
         enrolled = await addPasskeyFactor();
       } catch (err) {
+        biometricsOff = isBiometricsOffError(err);
         console.warn('[e2ee] passkey enroll at register failed:', (err as Error)?.message ?? err);
       }
       if (!enrolled) {
@@ -527,6 +529,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setSealAuthor(null); // eagerly set above; setUser(null) never runs here
         await forgetDeviceKey().catch(() => {});
         await clearToken();
+        if (biometricsOff) throw new PasskeyBiometricsOffError();
         throw new Error(
           "Face ID / passkey setup didn’t complete on this device. Try again, or choose a password instead.",
         );

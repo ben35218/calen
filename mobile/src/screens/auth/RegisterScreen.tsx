@@ -4,7 +4,7 @@ import { Text } from '../../components/Text';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useAuth } from '../../store/auth';
-import { passkeysSupported } from '../../lib/passkeys';
+import { BIOMETRICS_OFF_MESSAGE, isBiometricsOffError, passkeysSupported } from '../../lib/passkeys';
 import { Button, Input } from '../../components/ui';
 import { spacing } from '../../theme';
 import { authStyles, authInputProps, AUTH_PRIMARY_BTN_COLOR } from './authStyles';
@@ -55,11 +55,15 @@ export default function RegisterScreen() {
       const serverError = e?.response?.data?.error;
       Alert.alert(
         'Couldn’t finish Face ID setup',
-        (serverError || e?.message || 'Face ID / passkey setup didn’t complete on this device.') +
-          // TestFlight / beta builds don't ship the associated-domains entitlement
-          // that passkeys need, so Face ID setup fails here every time. Say so, so
-          // testers reach for the password path instead of assuming a bug.
-          '\n\nOn TestFlight and beta builds, passkeys aren’t available yet — use a password for now.',
+        // Face ID off for Calen has its own fix (the message names it), so the
+        // TestFlight caveat would only mislead.
+        isBiometricsOffError(e)
+          ? BIOMETRICS_OFF_MESSAGE
+          : (serverError || e?.message || 'Face ID / passkey setup didn’t complete on this device.') +
+            // TestFlight / beta builds don't ship the associated-domains entitlement
+            // that passkeys need, so Face ID setup fails here every time. Say so, so
+            // testers reach for the password path instead of assuming a bug.
+            '\n\nOn TestFlight and beta builds, passkeys aren’t available yet — use a password for now.',
         [
           { text: 'Try again', onPress: createWithPasskey },
           { text: 'Use a password', style: 'cancel', onPress: () => { setMode('password'); setError(''); } },

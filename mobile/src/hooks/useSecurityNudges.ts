@@ -11,6 +11,7 @@ import {
   markNudgePrompted,
   noteInterruption,
   nudgeAlertContent,
+  passkeyNudgeFailureMessage,
   pickSecurityNudge,
   recordAppOpen,
 } from '../lib/securityNudges';
@@ -65,13 +66,7 @@ export function useSecurityNudges(
           );
         }
       } catch (e: any) {
-        // TestFlight/beta builds lack the associated-domains entitlement
-        // passkeys need, so the ceremony fails there every time — say so.
-        Alert.alert(
-          'Could not add passkey',
-          (e?.message || 'Please try again.') +
-            '\n\nOn TestFlight and beta builds, passkeys aren’t available yet — you can add one from Privacy & Security after the App Store release.',
-        );
+        Alert.alert('Could not add passkey', passkeyNudgeFailureMessage(e));
       }
     };
 

@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { BIOMETRICS_OFF_MESSAGE, isBiometricsOffError } from './passkeyErrors';
 
 // The one-time security-posture pop-ups (spec: features/notifications.md —
 // Security nudges): a passkey-adoption prompt for password-only accounts and a
@@ -120,4 +121,16 @@ export function nudgeAlertContent(kind: SecurityNudgeKind): { title: string; mes
     message:
       'Now that your household has another member, you can choose someone you trust to help you get back into your account if you’re ever locked out.',
   };
+}
+
+// Failure copy when the nudge's Add Passkey ceremony throws. TestFlight/beta
+// builds lack the associated-domains entitlement passkeys need, so most
+// failures there name it — but Face ID being off for Calen has its own fix
+// (the message names it), and the TestFlight caveat would only mislead.
+export function passkeyNudgeFailureMessage(e: unknown): string {
+  if (isBiometricsOffError(e)) return BIOMETRICS_OFF_MESSAGE;
+  return (
+    ((e as any)?.message || 'Please try again.') +
+    '\n\nOn TestFlight and beta builds, passkeys aren’t available yet — you can add one from Privacy & Security after the App Store release.'
+  );
 }
