@@ -22,16 +22,35 @@ router.use(requireAuth);
 // but for the unified store):
 //   - householdId — the C4 household attribution (the primary lane);
 //   - userId ∈ scopeIds — a solo user's own records, and legacy rows;
-//   - scope.resource ∈ (my member key envelopes) — the D1/D2 resource lane: a
-//     cross-household collaborator reads a shared calendar's/trip's records via
-//     the resource key they hold, never via the owner's householdId.
+//   - scope.resource ∈ (resource keys I hold) — the D1/D2 resource lane, in
+//     BOTH directions:
+//       · my member envelopes — a cross-household collaborator reads a shared
+//         calendar's/trip's records via the resource key they hold, never via
+//         the owner's householdId;
+//       · my household's own resources (its `recipient: 'household'` envelopes,
+//         plus calendars a scope member owns that ever minted a CalendarKey) —
+//         so the OWNING household reads what a collaborator writes. A
+//         collaborator's record is stamped with THEIR householdId and userId,
+//         so neither of the first two branches matches it on the owner's side;
+//         without this arm the owner never saw a collaborator's events.
 async function recordScope(req) {
   const or = [];
   if (req.household?._id) or.push({ householdId: req.household._id });
   or.push({ userId: { $in: req.scopeIds } });
-  const myResources = await ResourceKeyEnvelope
-    .find({ recipient: 'member', userId: req.user._id })
-    .distinct('resourceKey');
+  const [memberResources, householdResources, ownedCalendars] = await Promise.all([
+    ResourceKeyEnvelope
+      .find({ recipient: 'member', userId: req.user._id })
+      .distinct('resourceKey'),
+    req.household?._id
+      ? ResourceKeyEnvelope
+        .find({ recipient: 'household', householdId: req.household._id })
+        .distinct('resourceKey')
+      : [],
+    CustomCalendar
+      .find({ userId: { $in: req.scopeIds }, calKeyVersion: { $gt: 0 } })
+      .distinct('key'),
+  ]);
+  const myResources = [...new Set([...memberResources, ...householdResources, ...ownedCalendars])];
   if (myResources.length) or.push({ 'scope.resource': { $in: myResources } });
   return { $or: or };
 }

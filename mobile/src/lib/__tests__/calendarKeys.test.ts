@@ -181,6 +181,33 @@ describe('repairCalendarLaneEvents', () => {
     expect(mockUpdateEvent).not.toHaveBeenCalled();
   });
 
+  it('moves a household-lane straggler onto the CalendarKey so collaborators can read it', async () => {
+    // Saved under the HDK (a housemate's device, a pre-mint save, an offline
+    // key fetch) — collaborators hold no HDK, so it never reached them.
+    mockGetAll.mockResolvedValue([{ ...healthyEvent(), _id: 'e4', scope: undefined, enc: { alg: 'v2' } }]);
+
+    expect(await repairCalendarLaneEvents()).toBe(1);
+    const [, id, resource, fields] = mockSealForCalendar.mock.calls[0];
+    expect(id).toBe('e4');
+    expect(resource).toBe('custom-shared');
+    // The whole subset rides across, not just the routing.
+    expect((fields as Record<string, unknown>).description).toBe('bring cleats');
+    expect(mockUpdateEvent).toHaveBeenCalledWith('e4', expect.objectContaining({
+      calendarType: 'custom-shared', enc: expect.objectContaining({ ks: 'cal' }),
+    }));
+  });
+
+  it('leaves events already on the CalendarKey, and HDK events on unshared calendars, alone', async () => {
+    mockGetAll.mockResolvedValue([
+      { ...healthyEvent(), _id: 'e5', enc: { ks: 'cal' } },
+      { ...healthyEvent(), _id: 'e6', calendarType: 'custom-private', scope: undefined, enc: { alg: 'v2' } },
+      { ...healthyEvent(), _id: 'e7', calendarType: 'household', scope: undefined, enc: { alg: 'v2' } },
+    ]);
+
+    expect(await repairCalendarLaneEvents()).toBe(0);
+    expect(mockUpdateEvent).not.toHaveBeenCalled();
+  });
+
   it("won't rewrite a calendar shared TO us (a view collaborator is 403'd on the lane)", async () => {
     mockCalList.mockResolvedValue({
       data: [{ key: 'custom-shared', mine: false, calKeyVersion: 1 }],

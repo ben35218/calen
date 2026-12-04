@@ -150,12 +150,22 @@ export async function ensureSharedCalendarKeys(): Promise<void> {
   await syncRecords().catch(() => {});
 }
 
-// Repair events the old truncating `reSealEvents` stripped (it sealed 6 of
-// EVENT_ENC's fields, silently deleting the rest — `calendarType` above all).
-// Such an event still routes correctly (`scope.resource` is plaintext and
-// untouched) and still decrypts, but renders on NO calendar for owner or
-// collaborator, because both bucket by the decrypted `calendarType`. Restoring
-// it from the lane makes the event visible again.
+// Repair the owner's calendar-lane events, two kinds of damage:
+//
+//   1. Events the old truncating `reSealEvents` stripped (it sealed 6 of
+//      EVENT_ENC's fields, silently deleting the rest — `calendarType` above
+//      all). Such an event still routes correctly (`scope.resource` is
+//      plaintext and untouched) and still decrypts, but renders on NO calendar
+//      for owner or collaborator, because both bucket by the decrypted
+//      `calendarType`. Restoring it from the lane makes the event visible again.
+//   2. Stragglers left in the HOUSEHOLD lane: an event on a calendar that has a
+//      CalendarKey but is sealed under the HDK (`enc.ks !== 'cal'`). The
+//      first-share migration only re-seals what the replica held at mint time,
+//      and a save falls back to the HDK whenever the CalendarKey isn't held —
+//      a housemate's device, a save made before the mint, an offline key
+//      fetch. Nothing ever moved those across, so collaborators (who hold no
+//      HDK) never saw them. Re-sealing under the CalendarKey puts them on the
+//      shared lane.
 //
 // Owner-only: a `view` collaborator is 403'd on the calendar lane, so this
 // touches just the caller's OWN calendars. What the truncation deleted for
@@ -171,14 +181,26 @@ export async function repairCalendarLaneEvents(): Promise<number> {
   } catch { return 0; }
   if (!mine.size) return 0;
 
+  // Hold each calendar's key before sealing (sealForCalendar is null without it).
+  await Promise.all([...mine].map((k) => loadCalendarKeys(k).catch(() => 0)));
+
   let events: CalendarEvent[];
   try { events = await replica.getAll<CalendarEvent>('CalendarEvent'); } catch { return 0; }
 
   let repaired = 0;
   for (const ev of events) {
     const o = ev as unknown as Record<string, unknown>;
-    if (o.calendarType) continue;              // healthy — nothing to restore
-    const resource = laneResource(ev);
+    let resource: string | undefined;
+    if (o.calendarType) {
+      // Has its routing — only a household-lane straggler needs work. A row
+      // without `enc` metadata is left alone (we can't tell which lane it's in).
+      const enc = o.enc as { ks?: string } | undefined;
+      const calType = String(o.calendarType);
+      if (!enc || enc.ks === 'cal' || !mine.has(calType)) continue;
+      resource = calType;
+    } else {
+      resource = laneResource(ev);
+    }
     if (!resource || !mine.has(resource)) continue; // not ours to rewrite
     // Undecrypted (locked / key not held) reads as "missing" too — re-sealing
     // that would destroy the event rather than repair it.

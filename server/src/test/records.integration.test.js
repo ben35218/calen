@@ -341,6 +341,60 @@ test('calendar lane: a full-access collaborator writes; view→full upgrades tak
   assert.equal(del.status, 200, 'full collaborator tombstones');
 });
 
+// The other direction of the lane: a collaborator's record carries THEIR
+// householdId + userId, so the owning household only reaches it through its own
+// resource (the household-wrapped CalendarKey). Regression: the owner, their
+// housemates, and every other collaborator saw none of a collaborator's events.
+test('calendar lane: the owner, a housemate and a second collaborator read what a collaborator writes', async () => {
+  const { owner, outsider, key } = await setupSharedCalendar('full');
+  const housemate = await registerUser({ firstName: 'Hal' });
+  await enrollKeys(housemate.auth);
+  await joinHousehold({ joiner: housemate, approver: owner, keyVersion: 1 });
+  // Owner mints the CalendarKey (as the reconcile pass does on first share).
+  const mint = await request().post(`/api/calendars/${key}/keys`)
+    .set('Authorization', owner.auth)
+    .send({ keyVersion: 1, household: { hdkVersion: 1, wrappedKey: b64u(96) } });
+  assert.equal(mint.status, 201);
+
+  const second = await registerUser({ firstName: 'Sec' });
+  await enrollKeys(second.auth);
+  const put = await request().put(`/api/calendars/${key}`)
+    .set('Authorization', owner.auth)
+    .send({ sharedWithOutside: [{ email: outsider.user.email, access: 'full' }, { email: second.user.email, access: 'full' }] });
+  assert.equal(put.status, 200);
+  const inbox = await request().get('/api/calendars/invitations').set('Authorization', second.auth);
+  const inv = inbox.body.find((i) => i.calendarKey === key);
+  await request().post(`/api/calendars/invitations/${inv._id}/accept`).set('Authorization', second.auth);
+  await ResourceKeyEnvelope.create({
+    resourceType: 'calendar', resourceKey: key, keyVersion: 1,
+    recipient: 'member', userId: second.user._id,
+    wrappedKey: b64u(96), wrappedByUserId: owner.user._id,
+  });
+
+  const byCollab = await request().post('/api/records')
+    .set('Authorization', outsider.auth).send(calScoped(key));
+  assert.equal(byCollab.status, 201);
+
+  for (const [who, label] of [[owner, 'owner'], [housemate, 'housemate'], [second, 'second collaborator']]) {
+    const sync = await request().get('/api/records/sync').set('Authorization', who.auth);
+    assert.ok(
+      sync.body.records.find((r) => String(r._id) === String(byCollab.body._id)),
+      `${label} reads the collaborator's event`,
+    );
+  }
+
+  // And the owner can still edit it (e.g. the re-seal pass).
+  const ownerPut = await request().put(`/api/records/${byCollab.body._id}`)
+    .set('Authorization', owner.auth).send(calScoped(key));
+  assert.equal(ownerPut.status, 200);
+
+  // An unrelated user sees nothing of it.
+  const rando = await registerUser({ firstName: 'Nob' });
+  await enrollKeys(rando.auth);
+  const randoSync = await request().get('/api/records/sync').set('Authorization', rando.auth);
+  assert.equal(randoSync.body.records.find((r) => String(r._id) === String(byCollab.body._id)), undefined);
+});
+
 test('calendar lane: a non-collaborator cannot POST records claiming a foreign calendar scope', async () => {
   const { key } = await setupSharedCalendar('view');
   const rando = await registerUser({ firstName: 'Rand' });
