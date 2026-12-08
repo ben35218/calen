@@ -1,4 +1,4 @@
-import React, { forwardRef, startTransition, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, startTransition, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { View, StyleSheet, FlatList, TouchableOpacity, useWindowDimensions, Animated, NativeSyntheticEvent, NativeScrollEvent } from 'react-native';
 // FixedText for everything sized by the month grid or by a fixed disc/pill —
 // cells, chips, span bars, the 44pt avatar and back pill, count badges. Plain
@@ -46,6 +46,8 @@ import {
 
 // The three grid densities (the fourth mode, 'list', is a separate layer).
 type GridDensity = Exclude<MonthDensity, 'list'>;
+// Stable identity so re-renders don't re-send the native prop.
+const MVCP = { minIndexForVisible: 1 };
 
 type Nav = NativeStackNavigationProp<CalendarStackParamList, 'CalendarHome'>;
 
@@ -563,8 +565,10 @@ const CalendarGrid = React.memo(forwardRef<TodayHandle, {
 
   // Track which week sits at the top of the viewport so the sticky header can
   // show that week's "Month Year" label. offsets[i] is week i's top within the content.
+  const scrollY = useRef(0);
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const y = e.nativeEvent.contentOffset.y;
+    scrollY.current = y;
     let idx = 0;
     for (let i = 0; i < offsets.length; i++) {
       if (offsets[i] <= y + 1) idx = i;
@@ -582,12 +586,57 @@ const CalendarGrid = React.memo(forwardRef<TodayHandle, {
   const extendingFuture = useRef(false);
   useEffect(() => { extendingPast.current = false; }, [win.start.year, win.start.month]);
   useEffect(() => { extendingFuture.current = false; }, [win.end.year, win.end.month]);
+
+  // ── Density switch keeps its place. A switch re-heights every week row at
+  // once, so the same scroll offset suddenly points at a different week, and
+  // maintainVisibleContentPosition — built for prepends — anchors on whatever
+  // row happens to be mounted and fights the list's own re-windowing. On
+  // device that tug-of-war walked the grid up into the past, each brush with
+  // the top edge prepending another six months (it reached 2013 and kept
+  // going). So for the one relayout commit the anchoring is OFF and edge
+  // growth paused; the layout effect then puts the week that was under the
+  // sticky header back under it (same fraction into the row), and hands
+  // anchoring back on the next render. A grid still pinned to today just
+  // re-snaps to today.
+  const [settledDensity, setSettledDensity] = useState(density);
+  const switchingDensity = settledDensity !== density;
+  const lastLayout = useRef({ density, weeks, offsets });
+  useLayoutEffect(() => {
+    const prev = lastLayout.current;
+    lastLayout.current = { density, weeks, offsets };
+    if (prev.density === density) return;
+    if (pinnedToToday.current) {
+      goToday(false);
+    } else {
+      // Content position under the sticky header (inverse of goToday's offset).
+      const p = scrollY.current + headerH - topPad;
+      let i = 0;
+      for (let k = 0; k < prev.offsets.length; k++) {
+        if (prev.offsets[k] <= p + 1) i = k;
+        else break;
+      }
+      const old = prev.weeks[i];
+      const j = old ? weeks.findIndex((w) => w.key === old.key) : -1;
+      if (old && j >= 0) {
+        const frac = Math.min(1, Math.max(0, (p - prev.offsets[i]) / (old.height || 1)));
+        const y = Math.max(0, topPad + offsets[j] + frac * weeks[j].height - headerH);
+        scrollY.current = y;
+        setCurIdx(j);
+        listRef.current?.scrollToOffset({ offset: y, animated: false });
+      }
+    }
+    setSettledDensity(density);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [density, weeks, offsets]);
+
   const onStartReached = () => {
+    if (switchingDensity) return;
     if (extendingPast.current) return;
     extendingPast.current = true;
     setWin((w) => extendPast(w));
   };
   const onEndReached = () => {
+    if (switchingDensity) return;
     if (extendingFuture.current) return;
     extendingFuture.current = true;
     setWin((w) => extendFuture(w));
@@ -618,7 +667,9 @@ const CalendarGrid = React.memo(forwardRef<TodayHandle, {
     if (idx < 0) return;
     pendingJump.current = null;
     setCurIdx(idx);
-    listRef.current?.scrollToOffset({ offset: Math.max(0, topPad + offsets[idx] - headerH), animated: false });
+    const y = Math.max(0, topPad + offsets[idx] - headerH);
+    scrollY.current = y;
+    listRef.current?.scrollToOffset({ offset: y, animated: false });
   }, [jumpSeq, weeks, offsets]);
 
   // The month under the sticky header right now, for the sheet's highlight —
@@ -681,7 +732,9 @@ const CalendarGrid = React.memo(forwardRef<TodayHandle, {
         onStartReachedThreshold={0.5}
         onEndReached={onEndReached}
         onEndReachedThreshold={2}
-        maintainVisibleContentPosition={{ minIndexForVisible: 1 }}
+        // Off for the one commit a density switch re-heights every row (see
+        // the density-switch anchor above) — it only belongs to prepends.
+        maintainVisibleContentPosition={switchingDensity ? undefined : MVCP}
         // The default render window (21 screenfuls) is what made the density
         // switch drag: with ~48pt Compact rows it keeps hundreds of week rows
         // mounted, and a switch re-renders every one of them (density is a prop
