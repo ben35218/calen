@@ -145,7 +145,7 @@ router.post('/', async (req, res) => {
     const record = await Record.create(data);
     // Poke-and-pull: tell the household's other devices something changed
     // (content-blind — they just re-run their sync cursor). Fire-and-forget.
-    recordTouched({ householdId: record.householdId, userId: req.user._id, sessionId: req.sessionId });
+    recordTouched({ householdId: record.householdId, userId: req.user._id, sessionId: req.sessionId, scope: record.scope });
     res.status(201).json(record);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -177,7 +177,7 @@ router.put('/:id', async (req, res) => {
       { new: true, runValidators: true },
     );
     if (!record) return res.status(404).json({ error: 'Not found' });
-    recordTouched({ householdId: record.householdId, userId: req.user._id, sessionId: req.sessionId });
+    recordTouched({ householdId: record.householdId, userId: req.user._id, sessionId: req.sessionId, scope: record.scope });
     res.json(record);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -206,7 +206,7 @@ router.delete('/:id', async (req, res) => {
     // server stays content-blind and simply asks both.
     await reapEventAttachments(req.params.id).catch(() => {});
     await reapRecipePhotos(req.params.id).catch(() => {});
-    recordTouched({ householdId: record.householdId, userId: req.user._id, sessionId: req.sessionId });
+    recordTouched({ householdId: record.householdId, userId: req.user._id, sessionId: req.sessionId, scope: record.scope });
     res.json({ message: 'Deleted' });
   } catch (err) {
     res.status(500).json({ error: err.message });
