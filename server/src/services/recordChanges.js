@@ -25,9 +25,12 @@
 // the instance that handled the write does, so multi-instance never double-sends.
 //
 // Channels: `hh:<householdId>` for household members, `u:<userId>` for a solo
-// user (their own multi-device case). Resource-scoped collaborators (shared
-// calendars/trips across households) are NOT poked in v1 — they converge via
-// the normal pull triggers.
+// user (their own multi-device case). A resource-scoped write (an outside-shared
+// calendar's or trip's record, `scope.resource` set) ALSO pokes every other
+// party to that resource — the owner's household and each collaborator's
+// household — because a collaborator lives in a different household and would
+// otherwise never hear about the owner's write (nor the owner about theirs)
+// until their app happened to re-pull on its next foreground.
 const { pushToUser } = require('./notify');
 
 const subscribers = new Map();   // channel -> Set<fn({ exceptSessionId })>
@@ -130,14 +133,52 @@ async function fanoutSilentPush(channel) {
   }
 }
 
-// The write routes' entry point: poke the channel's sockets and schedule the
-// silent push. Fire-and-forget — never throws into a request handler.
-function recordTouched({ householdId, userId, sessionId } = {}) {
-  const channel = channelFor(householdId, userId);
-  if (!channel) return;
+// Every channel with a party to a shared resource: the owner and each
+// collaborator, mapped to their household (or solo) channel. Content-blind —
+// it reads only the plaintext routing the server already holds (the calendar's
+// key / the trip's id and who it is shared with). Unknown resource → none.
+async function resourceChannels(scope) {
+  if (!scope || typeof scope.resource !== 'string') return [];
+  let userIds = [];
+  if (scope.kind === 'calendar') {
+    const CustomCalendar = require('../models/CustomCalendar');
+    const cal = await CustomCalendar.findOne({ key: scope.resource }, 'userId collaborators').lean();
+    if (!cal) return [];
+    userIds = [cal.userId, ...(cal.collaborators || []).map((c) => (c && c.userId) || c)];
+  } else if (scope.kind === 'trip') {
+    const mongoose = require('mongoose');
+    if (!mongoose.isValidObjectId(scope.resource)) return [];
+    const Trip = require('../models/Trip');
+    const trip = await Trip.findById(scope.resource, 'userId collaborators').lean();
+    if (!trip) return [];
+    userIds = [trip.userId, ...(trip.collaborators || [])];
+  } else {
+    return [];
+  }
+  const User = require('../models/User');
+  const users = await User.find({ _id: { $in: userIds.filter(Boolean) } }, 'householdId').lean();
+  return [...new Set(users.map((u) => channelFor(u.householdId, u._id)).filter(Boolean))];
+}
+
+function touchChannel(channel, sessionId) {
   lastLocalTouch.set(channel, Date.now());
   schedulePoke(channel, sessionId);
   schedulePush(channel);
+}
+
+// The write routes' entry point: poke the channel's sockets and schedule the
+// silent push — plus, for a resource-scoped record, every other party to that
+// shared calendar/trip. Fire-and-forget — never throws into a request handler.
+// Returns the fan-out promise so tests can await it; callers ignore it.
+function recordTouched({ householdId, userId, sessionId, scope } = {}) {
+  const channel = channelFor(householdId, userId);
+  if (channel) touchChannel(channel, sessionId);
+  if (!scope || !scope.resource) return Promise.resolve();
+  return resourceChannels(scope)
+    .then((channels) => {
+      for (const ch of channels) if (ch !== channel) touchChannel(ch, sessionId);
+    })
+    .catch(() => {});
 }
 
 // ── Change stream (out-of-band writes) ──────────────────────────────────────
@@ -153,13 +194,20 @@ function handleStreamEvent(ev) {
   if (!['insert', 'update', 'replace'].includes(ev.operationType)) return;
   const doc = ev.fullDocument;
   if (!doc) return;
-  const channel = channelFor(doc.householdId, doc.userId);
-  if (!channel) return;
   // A write this process just handled already poked (with session exclusion) —
   // don't double-poke the channel for the same burst.
-  const local = lastLocalTouch.get(channel);
-  if (local && Date.now() - local < timings.streamSuppressMs) return;
-  schedulePoke(channel, null); // no push: only the writing instance pushes
+  const pokeUnlessLocal = (ch) => {
+    const local = lastLocalTouch.get(ch);
+    if (local && Date.now() - local < timings.streamSuppressMs) return;
+    schedulePoke(ch, null); // no push: only the writing instance pushes
+  };
+  const channel = channelFor(doc.householdId, doc.userId);
+  if (channel) pokeUnlessLocal(channel);
+  if (doc.scope && doc.scope.resource) {
+    resourceChannels(doc.scope)
+      .then((channels) => { for (const ch of channels) if (ch !== channel) pokeUnlessLocal(ch); })
+      .catch(() => {});
+  }
 }
 
 function startChangeStream() {
@@ -267,6 +315,6 @@ function resetStreamForTest() {
 }
 
 module.exports = {
-  channelFor, subscribe, recordTouched, startChangeStream, stopChangeStream, setTimings,
+  channelFor, subscribe, recordTouched, resourceChannels, startChangeStream, stopChangeStream, setTimings,
   streamStateForTest, resetStreamForTest,
 };
