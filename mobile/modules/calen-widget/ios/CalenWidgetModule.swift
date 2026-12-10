@@ -17,6 +17,10 @@ import WidgetKit
 
 let appGroupId = "group.app.householdcalendar.mobile"
 let snapshotFilename = "widget-snapshot.json"
+// Wildroot (the owner's companion app, same team + App Group) reads today's
+// shared-calendar events from this file. Written ONLY while the user has
+// "Share with Wildroot" on (lib/wildroot.ts); Wildroot never writes it.
+let wildrootFilename = "wildroot-today.json"
 
 internal final class AppGroupUnavailableException: Exception {
   override var reason: String {
@@ -25,13 +29,17 @@ internal final class AppGroupUnavailableException: Exception {
 }
 
 public class CalenWidgetModule: Module {
-  private func snapshotURL() throws -> URL {
+  private func groupFileURL(_ name: String) throws -> URL {
     guard let container = FileManager.default.containerURL(
       forSecurityApplicationGroupIdentifier: appGroupId
     ) else {
       throw AppGroupUnavailableException()
     }
-    return container.appendingPathComponent(snapshotFilename)
+    return container.appendingPathComponent(name)
+  }
+
+  private func snapshotURL() throws -> URL {
+    try groupFileURL(snapshotFilename)
   }
 
   public func definition() -> ModuleDefinition {
@@ -47,6 +55,19 @@ public class CalenWidgetModule: Module {
     // account's data and must not outlive it.
     AsyncFunction("clearSnapshot") {
       let url = try self.snapshotURL()
+      try? FileManager.default.removeItem(at: url)
+    }
+
+    // Wildroot's today file: same container, same at-rest protection as the
+    // widget snapshot (it is decrypted event data outside the E2EE envelope).
+    AsyncFunction("setWildrootToday") { (json: String) in
+      let url = try self.groupFileURL(wildrootFilename)
+      try Data(json.utf8).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    // Setting off / sign-out / household change.
+    AsyncFunction("clearWildrootToday") {
+      let url = try self.groupFileURL(wildrootFilename)
       try? FileManager.default.removeItem(at: url)
     }
 

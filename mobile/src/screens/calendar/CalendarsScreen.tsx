@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View, ScrollView, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, ScrollView, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { Text } from '../../components/Text';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
@@ -12,6 +12,7 @@ import {
   useCalendarColors,
   refreshCustomCalendars,
 } from '../../lib/calendarPrefs';
+import WildrootShareCard from '../../components/WildrootShareCard';
 import { useCalendarGroups } from '../../hooks/useCalendarGroups';
 import { ADDON_CALENDAR_IDS, useOwnedAddons } from '../../lib/addons';
 import { useBilling } from '../../hooks/useBilling';
@@ -253,6 +254,10 @@ export default function CalendarsScreen() {
           <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
         </TouchableOpacity>
       </View>
+
+      {/* Wildroot (iOS, on-device only): today's events from one calendar go
+          to the companion app through the shared App Group file. */}
+      {Platform.OS === 'ios' ? <WildrootShareCard style={styles.wildroot} /> : null}
     </ScrollView>
   );
 }
@@ -274,6 +279,7 @@ const styles = StyleSheet.create({
   infoBtn: { padding: 6 },
   storeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: 12, paddingHorizontal: spacing.md, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border, marginTop: spacing.sm },
   storeTitle: { fontSize: 15, fontWeight: '600', color: colors.text },
+  wildroot: { marginTop: spacing.lg },
   manageCard: { backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
   manageRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 12, paddingHorizontal: spacing.md },
   manageText: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.text },

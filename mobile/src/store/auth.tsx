@@ -23,6 +23,7 @@ import { resetRecordCursor, syncRecords } from '../lib/records';
 import { resetCalendarPrefs, reloadCalendarPrefs } from '../lib/calendarPrefs';
 import { resetOwnedAddons } from '../lib/addons';
 import { clearWidgetData } from '../lib/widgetSnapshot';
+import { resetWildrootShare } from '../lib/wildroot';
 import { cacheUnlocked, clearUnlockCache } from '../lib/unlock';
 import { unregisterCurrentPushToken } from '../lib/push';
 import { clearViewerContentCache } from '../lib/viewerAccess';
@@ -161,6 +162,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // replica, or a signed-out device keeps showing the old account's events
       // on the home screen.
       await clearWidgetData();
+      // "Share with Wildroot" is this account's choice: turn it off and delete
+      // Wildroot's today file, so the next account on this phone opts in itself.
+      await resetWildrootShare().catch(() => {});
     } finally {
       signingOutRef.current = false;
     }

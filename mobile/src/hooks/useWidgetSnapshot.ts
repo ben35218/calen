@@ -37,10 +37,26 @@ export function useWidgetSnapshot(enabled: boolean) {
       }, MUTATION_DEBOUNCE_MS);
     });
 
+    // Start of a new day: today's widget row and Wildroot's today file
+    // (lib/wildroot) both turn over at local midnight, so rewrite then while
+    // the app is running. Re-armed after each firing; a backgrounded app
+    // catches up on its next foreground.
+    let midnight: ReturnType<typeof setTimeout> | null = null;
+    const armMidnight = () => {
+      const next = new Date();
+      next.setHours(24, 0, 5, 0);
+      midnight = setTimeout(() => {
+        void refreshWidgetSnapshot();
+        armMidnight();
+      }, next.getTime() - Date.now());
+    };
+    armMidnight();
+
     return () => {
       sub.remove();
       unsubscribeCache();
       if (timer) clearTimeout(timer);
+      if (midnight) clearTimeout(midnight);
     };
   }, [enabled]);
 }

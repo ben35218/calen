@@ -27,6 +27,7 @@ import {
 } from './calendarPrefs';
 import { getHolidays } from './holidays';
 import { isUnlocked } from './e2ee';
+import { clearWildrootToday, refreshWildrootToday } from './wildroot';
 // TEMP DEBUG (remove after device verification): breadcrumb file readable via
 // devicectl from the app's Documents container.
 import * as FileSystem from 'expo-file-system/legacy';
@@ -206,6 +207,9 @@ export function refreshWidgetSnapshot(): Promise<void> {
   inFlight = runRefresh()
     // TEMP DEBUG: record instead of a bare swallow (remove after verification).
     .catch((e) => debugLog({ stage: 'error', error: String((e as Error)?.message ?? e) }))
+    // Wildroot's today file rides every widget rewrite (lib/wildroot — a no-op
+    // unless "Share with Wildroot" is on; swallows its own errors).
+    .then(() => refreshWildrootToday())
     .finally(() => {
       inFlight = null;
     });
@@ -222,4 +226,7 @@ export async function clearWidgetData(): Promise<void> {
   } catch {
     // Best-effort — a failed clear is retried implicitly by the next refresh.
   }
+  // Wildroot's today file is the same kind of decrypted data in the same
+  // container — it goes with the snapshot.
+  await clearWildrootToday();
 }
