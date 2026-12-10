@@ -1290,6 +1290,13 @@ export async function getAccessibleCustomCalendarIds(): Promise<Set<string>> {
   return new Set((customState ?? []).map((c) => c.id));
 }
 
+// Every custom calendar this user can see, for consumers outside React (the
+// Wildroot today-file writer resolves the shared calendar's name from it).
+export async function getCustomCalendars(): Promise<CustomCalendar[]> {
+  await ensureLoaded();
+  return [...(customState ?? [])];
+}
+
 // Subscribed (feed-backed) calendars this user can see — mine and shared alike.
 // lib/calendarFeeds fetches and expands their ICS client-side; the server never
 // holds the events (E2EE).

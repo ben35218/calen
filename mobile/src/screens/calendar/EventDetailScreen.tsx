@@ -22,6 +22,7 @@ import {
   DEFAULT_DAY_ALERT_TIME, AlertAnchor,
   effectiveAlertAnchor, inferAlertAnchor, promoteSecondAlert,
 } from '../../lib/calendar';
+import { isWildrootUrl } from '../../lib/wildroot';
 import {
   CUSTOM_ALERT, alertKey, buildAlertItems, excludeUsedAlertKey,
 } from '../../lib/eventAlertOptions';
@@ -1004,7 +1005,21 @@ export default function EventDetailScreen() {
         onClose={() => setCustomFor(null)}
       />
 
-      {event.url ? (
+      {event.url && isWildrootUrl(event.url) ? (
+        // An event that came from Wildroot (lib/wildroot): its link opens the
+        // idea back in Wildroot, not a browser.
+        <View style={styles.rows}>
+          <CardRow
+            title="Open in Wildroot"
+            onPress={() =>
+              Linking.openURL(event.url!.trim()).catch(() =>
+                Alert.alert('Wildroot isn’t installed', 'Install Wildroot on this iPhone to open this idea.'),
+              )
+            }
+            right={<Ionicons name="open-outline" size={18} color={colors.textMuted} />}
+          />
+        </View>
+      ) : event.url ? (
         <View style={styles.rows}>
           <CardRow
             title="URL"

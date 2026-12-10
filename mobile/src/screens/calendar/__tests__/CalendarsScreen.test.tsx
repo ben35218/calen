@@ -15,6 +15,8 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: mockNavigate }),
 }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+// The Share-with-Wildroot card has its own contract (lib/wildroot tests).
+jest.mock('../../../components/WildrootShareCard', () => () => null);
 
 // The household member-count query (drives solo-household group merging).
 // useQuery is mocked so the real householdApi is never called.

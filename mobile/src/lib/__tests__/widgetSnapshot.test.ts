@@ -15,6 +15,10 @@ jest.mock('../calendarPrefs', () => ({
 }));
 jest.mock('../holidays', () => ({ getHolidays: jest.fn(() => []) }));
 jest.mock('../e2ee', () => ({ isUnlocked: jest.fn(() => true) }));
+jest.mock('../wildroot', () => ({
+  refreshWildrootToday: jest.fn(async () => {}),
+  clearWildrootToday: jest.fn(async () => {}),
+}));
 jest.mock('../../../modules/calen-widget', () => ({
   widgetBridgeAvailable: jest.fn(() => true),
   setWidgetSnapshotJson: jest.fn(async () => {}),
@@ -31,6 +35,7 @@ import {
 } from '../widgetSnapshot';
 import { loadCalendarData } from '../calendarData';
 import { isUnlocked } from '../e2ee';
+import { clearWildrootToday, refreshWildrootToday } from '../wildroot';
 import {
   clearWidgetSnapshotFile,
   reloadWidgetTimelines,
@@ -158,6 +163,8 @@ describe('refreshWidgetSnapshot / clearWidgetData', () => {
     expect(written.version).toBe(1);
     expect(written.days).toHaveLength(WINDOW_DAYS);
     expect(reloadWidgetTimelines).toHaveBeenCalledTimes(1);
+    // Wildroot's today file is rewritten with every widget rewrite.
+    expect(refreshWildrootToday).toHaveBeenCalledTimes(1);
   });
 
   it('skips the whole pass without a native bridge', async () => {
@@ -184,5 +191,7 @@ describe('refreshWidgetSnapshot / clearWidgetData', () => {
     await clearWidgetData();
     expect(clearWidgetSnapshotFile).toHaveBeenCalledTimes(1);
     expect(reloadWidgetTimelines).toHaveBeenCalledTimes(1);
+    // …and Wildroot's today file goes with it (sign-out / household change).
+    expect(clearWildrootToday).toHaveBeenCalledTimes(1);
   });
 });

@@ -9,6 +9,10 @@ type CalenWidgetNative = {
   clearSnapshot(): Promise<void>;
   reloadWidgets(): Promise<void>;
   installedWidgetCount(): Promise<number>;
+  // Added with the Wildroot bridge — absent on binaries built before it, so
+  // callers go through wildrootBridgeAvailable() rather than assuming them.
+  setWildrootToday?(json: string): Promise<void>;
+  clearWildrootToday?(): Promise<void>;
 };
 
 const native = requireOptionalNativeModule<CalenWidgetNative>('CalenWidget');
@@ -26,6 +30,20 @@ export async function setWidgetSnapshotJson(json: string): Promise<void> {
 
 export async function clearWidgetSnapshotFile(): Promise<void> {
   await native?.clearSnapshot();
+}
+
+// Whether this binary can write Wildroot's today file (iOS build that ships the
+// setWildrootToday native function).
+export function wildrootBridgeAvailable(): boolean {
+  return typeof native?.setWildrootToday === 'function';
+}
+
+export async function setWildrootTodayJson(json: string): Promise<void> {
+  await native?.setWildrootToday?.(json);
+}
+
+export async function clearWildrootTodayFile(): Promise<void> {
+  await native?.clearWildrootToday?.();
 }
 
 export async function reloadWidgetTimelines(): Promise<void> {

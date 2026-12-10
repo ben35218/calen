@@ -9,6 +9,7 @@ import UnlockPaywallScreen from '../screens/plan/UnlockPaywallScreen';
 import ViewerNavigator from './ViewerNavigator';
 import { useReminderScheduler } from '../hooks/useReminderScheduler';
 import { useWidgetSnapshot } from '../hooks/useWidgetSnapshot';
+import { useWildrootLinks } from '../hooks/useWildrootLinks';
 import { usePushNotifications } from '../hooks/usePushNotifications';
 import { useInviteAlerts } from '../hooks/useInviteAlerts';
 import { useSecurityNudges } from '../hooks/useSecurityNudges';
@@ -151,6 +152,15 @@ export default function RootNavigator() {
   // Same for the calendar arrangement (colors/order/visibility): held only
   // while signed in, and self-capped when it has to wait on the account.
   const calendarPrefsPending = isLoggedIn && !calendarPrefsReady;
+
+  // Wildroot → Calen: `householdcalendar://new-event?…` opens New Event
+  // prefilled. Captured from launch on; opened once the full app shell is up
+  // (past the splash) and the vault unlocked (the hook waits for both).
+  useWildrootLinks(
+    navRef,
+    isLoggedIn && !bootstrapping && !unlockPending && !onboardingPending && !calendarPrefsPending &&
+      onboarding.complete && !needsUnlock,
+  );
 
   if (bootstrapping || unlockPending || onboardingPending || calendarPrefsPending) {
     return (
