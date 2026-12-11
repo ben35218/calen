@@ -8,8 +8,9 @@
 //   reviews it and taps Save; nothing saves on its own.
 //
 //   Calen → Wildroot: while one or more calendars are linked ("Show in
-//   Wildroot" on each calendar's Edit Calendar screen), Calen writes today's
-//   events from those calendars (plus any event that came from Wildroot) to
+//   Wildroot" on each calendar's Edit Calendar screen), Calen writes the
+//   events of 30 days back through 90 days ahead from those calendars (plus
+//   any event that came from Wildroot) to
 //   `wildroot-today.json` in the shared App Group container, through the
 //   widget's native module with the widget's file protection. Wildroot only
 //   reads it. Unlinking the last calendar / sign-out / household change delete it.
@@ -20,7 +21,7 @@
 
 import { useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { CalendarEvent } from '../api';
+import type { CalendarData, CalendarEvent } from '../api';
 import { CALENDARS, getCalendarColorMap, getCustomCalendars } from './calendarPrefs';
 import { colorOf, itemsForDate, ymd } from './calendar';
 import {
@@ -29,7 +30,7 @@ import {
   wildrootBridgeAvailable,
 } from '../../modules/calen-widget';
 
-export const WILDROOT_TODAY_VERSION = 1;
+export const WILDROOT_FILE_VERSION = 2;
 
 // ── Links ────────────────────────────────────────────────────────────────────
 
@@ -354,7 +355,7 @@ export async function offerWildrootLink(calendarId: string, calendarName: string
   const { Alert } = require('react-native') as typeof import('react-native');
   Alert.alert(
     `Show ${calendarName} in Wildroot?`,
-    `Wildroot's Today page will show today's events from ${calendarName}. They're shared on this phone only. You can change this in the calendar's settings.`,
+    `Wildroot's Today page will show events from ${calendarName}. They're shared on this phone only. You can change this in the calendar's settings.`,
     [
       { text: 'Not Now', style: 'cancel' },
       { text: 'Show in Wildroot', onPress: () => void setWildrootCalendarShared(calendarId, true) },
@@ -362,9 +363,10 @@ export async function offerWildrootLink(calendarId: string, calendarName: string
   );
 }
 
-// ── Today file ──────────────────────────────────────────────────────────────
+// ── Day-range file (wildroot-today.json, version 2) ──────────────────────────────────────────────────────────────
 
-export interface WildrootTodayEvent {
+export interface WildrootDayEvent {
+  date: string; // YYYY-MM-DD, the local day this row is on
   id: string;
   title: string;
   start: string | null;
@@ -375,16 +377,30 @@ export interface WildrootTodayEvent {
   wildrootSlug: string | null;
 }
 
-export interface WildrootToday {
+// Version 2: a range of days. `from` / `to` are inclusive local dates and mean
+// "these days are covered" — a covered day with no rows is an empty day, and
+// Wildroot shows nothing for a day outside the range.
+export interface WildrootFile {
   version: number;
   generatedAt: string;
-  date: string;
+  from: string;
+  to: string;
   calendarName: string;
-  events: WildrootTodayEvent[];
+  events: WildrootDayEvent[];
 }
+
+// The window written: 30 days back through 90 days ahead of today (local).
+export const WILDROOT_DAYS_BACK = 30;
+export const WILDROOT_DAYS_AHEAD = 90;
 
 function hhmm(d: Date): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+// 'YYYY-MM-DD' + n days (local calendar arithmetic, DST-safe).
+export function addLocalDays(date: string, n: number): string {
+  const [y, m, d] = date.split('-').map(Number);
+  return ymd(new Date(y, m - 1, d + n));
 }
 
 // '#RGB' / '#RRGGBB' / '#RRGGBBAA' → '#rrggbb'.
@@ -397,62 +413,81 @@ export function hexColor(c: string | undefined): string {
 }
 
 // Pure assembly — exported for tests. `events` are the already-expanded
-// records touching `date` (itemsForDate output: recurring series arrive as
-// today's occurrence). Keeps the linked calendars' events plus any event that
-// came from Wildroot; skips cancelled ones. `calendarName` is the linked
-// calendars' names joined ("Kids, School") — the v1 file has one name field,
-// and each event's `color` tells its calendar apart. Times are local HH:MM, clipped to
-// the day (a span that began earlier starts at 00:00; one running past
-// midnight ends at 23:59).
-export function buildWildrootToday(input: {
+// records of the range (loadCalendarData output: a recurring series arrives as
+// its occurrences). Keeps the linked calendars' events plus any event that
+// came from Wildroot; skips cancelled ones. The kept events are then walked
+// day by day from `from` to `to` (itemsForDate — the day view's own "touches
+// this day" rule), so an event spanning several days has one row per day it
+// touches. `calendarName` is the linked calendars' names joined ("Kids,
+// School"); each event's `color` tells its calendar apart. Times are local
+// HH:MM clipped to the row's day (a span that began earlier starts at 00:00;
+// one running past midnight ends at 23:59). Rows are grouped by day, each day
+// all-day first, then by start.
+export function buildWildrootFile(input: {
   events: CalendarEvent[];
-  date: string;
+  from: string;
+  to: string;
   now: Date;
   calendarIds: string[];
   calendarName: string;
   colorFor: (calendarId: string) => string;
-}): WildrootToday {
-  const { events, date, now, calendarName, colorFor } = input;
+}): WildrootFile {
+  const { from, to, now, calendarName, colorFor } = input;
   const linked = new Set(input.calendarIds);
-  const rows: WildrootTodayEvent[] = [];
-  const seen = new Set<string>();
-  for (const e of events) {
+  // Filter once, up front: the per-day walk then only scans the few kept
+  // events instead of the whole range's records 121 times.
+  const kept: { e: CalendarEvent; slug: string | null }[] = [];
+  for (const e of input.events) {
     if (e.cancelled) continue;
     const slug = wildrootSlugFromUrl(e.url);
     if (!linked.has(e.calendarType) && !slug) continue;
-    const recurring = !!e.recurrence?.freq || !!(e as { _instanceDate?: string })._instanceDate;
-    const id = recurring ? `${e._id}@${date}` : String(e._id);
-    if (seen.has(id)) continue;
-    seen.add(id);
-    let start: string | null = null;
-    let end: string | null = null;
-    if (!e.allDay) {
-      const s = new Date(e.startDate);
-      start = ymd(s) < date ? '00:00' : hhmm(s);
-      if (e.endDate) {
-        const en = new Date(e.endDate);
-        end = ymd(en) > date ? '23:59' : hhmm(en);
-      }
-    }
-    rows.push({
-      id,
-      title: e.title ?? '',
-      start,
-      end,
-      allDay: !!e.allDay,
-      location: e.location ?? '',
-      color: hexColor(colorFor(e.calendarType)),
-      wildrootSlug: slug,
-    });
+    kept.push({ e, slug });
   }
-  rows.sort((a, b) => {
-    if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
-    return (a.start ?? '').localeCompare(b.start ?? '') || a.title.localeCompare(b.title);
-  });
+  const slugOf = new Map(kept.map((k) => [k.e, k.slug]));
+  const keptData = { events: kept.map((k) => k.e) } as CalendarData;
+
+  const rows: WildrootDayEvent[] = [];
+  for (let date = from; date <= to; date = addLocalDays(date, 1)) {
+    const day: WildrootDayEvent[] = [];
+    const seen = new Set<string>();
+    for (const e of itemsForDate(keptData, date).events) {
+      const recurring = !!e.recurrence?.freq || !!(e as { _instanceDate?: string })._instanceDate;
+      const id = recurring ? `${e._id}@${date}` : String(e._id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      let start: string | null = null;
+      let end: string | null = null;
+      if (!e.allDay) {
+        const s = new Date(e.startDate);
+        start = ymd(s) < date ? '00:00' : hhmm(s);
+        if (e.endDate) {
+          const en = new Date(e.endDate);
+          end = ymd(en) > date ? '23:59' : hhmm(en);
+        }
+      }
+      day.push({
+        date,
+        id,
+        title: e.title ?? '',
+        start,
+        end,
+        allDay: !!e.allDay,
+        location: e.location ?? '',
+        color: hexColor(colorFor(e.calendarType)),
+        wildrootSlug: slugOf.get(e) ?? null,
+      });
+    }
+    day.sort((a, b) => {
+      if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+      return (a.start ?? '').localeCompare(b.start ?? '') || a.title.localeCompare(b.title);
+    });
+    rows.push(...day);
+  }
   return {
-    version: WILDROOT_TODAY_VERSION,
+    version: WILDROOT_FILE_VERSION,
     generatedAt: now.toISOString(),
-    date,
+    from,
+    to,
     calendarName,
     events: rows,
   };
@@ -483,18 +518,25 @@ async function runWildrootRefresh(): Promise<void> {
   // data, same doctrine as the widget); sign-out clears explicitly.
   if (!isUnlocked()) return;
   const now = new Date();
-  const date = ymd(now);
-  const from = new Date(now);
-  from.setHours(0, 0, 0, 0);
-  const to = new Date(from.getTime() + 86400000);
-  const data = await loadCalendarData({ from: from.toISOString(), to: to.toISOString() });
+  const today = ymd(now);
+  const from = addLocalDays(today, -WILDROOT_DAYS_BACK);
+  const to = addLocalDays(today, WILDROOT_DAYS_AHEAD);
+  const [fy, fm, fd] = from.split('-').map(Number);
+  const [ty, tm, td] = to.split('-').map(Number);
+  // One load for the whole window: local midnight of `from` up to local
+  // midnight after `to`.
+  const data = await loadCalendarData({
+    from: new Date(fy, fm - 1, fd).toISOString(),
+    to: new Date(ty, tm - 1, td + 1).toISOString(),
+  });
   const [calColors, calendarName] = await Promise.all([
     getCalendarColorMap(),
     calendarNamesFor(share.calendarIds),
   ]);
-  const today = buildWildrootToday({
-    events: itemsForDate(data, date).events,
-    date,
+  const file = buildWildrootFile({
+    events: data?.events ?? [],
+    from,
+    to,
     now,
     calendarIds: share.calendarIds,
     calendarName,
@@ -502,7 +544,7 @@ async function runWildrootRefresh(): Promise<void> {
   });
   // The links may have changed mid-pass.
   if (JSON.stringify(shareState?.calendarIds ?? []) !== JSON.stringify(share.calendarIds)) return;
-  await setWildrootTodayJson(JSON.stringify(today));
+  await setWildrootTodayJson(JSON.stringify(file));
 }
 
 // Single-flight like the widget writer; errors leave the previous file and
