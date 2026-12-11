@@ -919,6 +919,8 @@ export interface CalendarPrefsPayload {
   deletedDefaults?: string[];
   // Calendars whose "Event Alerts" switch is off.
   alertsOff?: string[];
+  // Calendars moved to the Archive (collapsed section; hidden by default).
+  archived?: string[];
 }
 
 export interface Settings {

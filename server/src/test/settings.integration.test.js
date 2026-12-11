@@ -179,6 +179,7 @@ test('PUT /settings calendarPrefs: stores the arrangement and echoes it back', a
       hidden: ['weather'],
       deletedDefaults: ['recipes'],
       alertsOff: ['trips'],
+      archived: ['cal-old'],
     } });
   assert.equal(put.status, 200);
 
@@ -192,6 +193,7 @@ test('PUT /settings calendarPrefs: stores the arrangement and echoes it back', a
     hidden: ['weather'],
     deletedDefaults: ['recipes'],
     alertsOff: ['trips'],
+    archived: ['cal-old'],
   });
 });
 

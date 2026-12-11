@@ -66,7 +66,7 @@ const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 // `groupOrder` holds section keys rather than calendar ids, but the same
 // shape (a short deduped list of short strings) and the same normalization
 // apply, so it rides the same lane.
-const CAL_ID_LISTS = ['order', 'groupOrder', 'hidden', 'deletedDefaults', 'alertsOff'];
+const CAL_ID_LISTS = ['order', 'groupOrder', 'hidden', 'deletedDefaults', 'alertsOff', 'archived'];
 
 // Normalize one list of calendar ids: strings only, deduped, order preserved
 // (`order` is itself a sequence, so sorting would destroy it). Returns

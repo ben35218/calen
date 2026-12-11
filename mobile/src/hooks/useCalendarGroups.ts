@@ -13,6 +13,7 @@ import {
   useCalendarOrder,
   useCustomCalendars,
   useDeletedDefaultCalendars,
+  useArchivedCalendars,
 } from '../lib/calendarPrefs';
 import { useOwnedAddons } from '../lib/addons';
 
@@ -52,6 +53,8 @@ export function useCalendarGroups() {
   const { order, setOrder } = useCalendarOrder();
   const { groupOrder, setGroupOrder } = useCalendarGroupOrder();
   const { isUnlocked } = useOwnedAddons();
+  const { archivedIds } = useArchivedCalendars();
+  const archivedSet = new Set(archivedIds);
 
   // In a single-member household the Just me / Household split carries no
   // information — everything IS the household — so JUST ME merges into
@@ -78,11 +81,17 @@ export function useCalendarGroups() {
     customCalendars
       .filter((c) => keys.includes(calendarGroupOf(c)))
       .map((cal) => ({ kind: 'custom', id: cal.id, cal }));
+  // Archived calendars leave their audience section for the Archive list
+  // (see setCalendarArchived), keeping the user's arranged order there too.
   const section = (key: CalendarGroupKey, items: CalendarGroupItem[]): CalendarGroup => ({
     key,
     label: CALENDAR_GROUP_LABELS[key],
-    items: sortByCalendarOrder(items, order),
+    items: sortByCalendarOrder(items.filter((i) => !archivedSet.has(i.id)), order),
   });
+  const archived: CalendarGroupItem[] = sortByCalendarOrder(
+    [...defaults, ...customIn(CALENDAR_GROUP_KEYS)].filter((i) => archivedSet.has(i.id)),
+    order
+  );
 
   const byKey: Record<CalendarGroupKey, CalendarGroup> = {
     household: section('household', [
@@ -95,6 +104,8 @@ export function useCalendarGroups() {
 
   return {
     groups: sortByGroupOrder(CALENDAR_GROUP_KEYS.map((k) => byKey[k]), groupOrder),
+    // Archived calendars (any audience), for the collapsed ARCHIVED section.
+    archived,
     // The whole sequence, so a screen that reorders writes back an absolute
     // list rather than a delta (matching setOrder / setGroupOrder's contract).
     order,

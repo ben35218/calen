@@ -13,8 +13,35 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: mockNavigate }),
+  // SwipeableRow (the Archive swipe) reads it to pause the back gesture.
+  NavigationContext: require('react').createContext(undefined),
 }));
-jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null, MaterialCommunityIcons: () => null }));
+// The row swipe lives in components/ui, which pulls in native modules.
+jest.mock('react-native-keyboard-controller', () => ({
+  KeyboardAwareScrollView: ({ children }: { children: React.ReactNode }) => children,
+  KeyboardController: { isVisible: () => false, state: () => null },
+}));
+jest.mock('@react-native-community/datetimepicker', () => () => null);
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }),
+}));
+jest.mock('react-native-reanimated', () => {
+  const { View, ScrollView } = require('react-native');
+  return {
+    __esModule: true,
+    default: { View, ScrollView },
+    useSharedValue: (v: unknown) => ({ value: v }),
+    useAnimatedRef: () => ({ current: { scrollTo: () => {} } }),
+    useAnimatedScrollHandler: () => () => {},
+    useAnimatedStyle: () => ({}),
+    interpolate: () => 0,
+    Extrapolation: { CLAMP: 'clamp' },
+    withRepeat: (v: unknown) => v,
+    withTiming: (v: unknown) => v,
+    withSequence: (v: unknown) => v,
+  };
+});
 // The Share-with-Wildroot card has its own contract (lib/wildroot tests).
 jest.mock('../../../components/WildrootShareCard', () => () => null);
 
@@ -26,6 +53,8 @@ jest.mock('@tanstack/react-query', () => ({
 }));
 
 const mockSetVisible = jest.fn();
+const mockSetArchived = jest.fn();
+const mockArchived = { ids: [] as string[] };
 // Parameterized custom-calendar list per test.
 const mockCustom = { list: [] as unknown[] };
 // What the user arranged in Colors & Order (empty = the app's natural order).
@@ -43,6 +72,8 @@ jest.mock('../../../lib/calendarPrefs', () => {
     useCalendarColors: () => ({ colors: {} }),
     useCustomCalendars: () => ({ calendars: mockCustom.list }),
     useDeletedDefaultCalendars: () => ({ deletedIds: [] }),
+    useArchivedCalendars: () => ({ archivedIds: mockArchived.ids, setArchived: mockSetArchived }),
+    setCalendarArchived: (...a: unknown[]) => mockSetArchived(...a),
     useCalendarOrder: () => ({ order: mockOrder.ids, setOrder: jest.fn() }),
     useCalendarGroupOrder: () => ({ groupOrder: mockGroupOrder.keys, setGroupOrder: jest.fn() }),
     refreshCustomCalendars: jest.fn().mockResolvedValue(undefined),
@@ -288,5 +319,39 @@ describe('CalendarsScreen add-ons storefront', () => {
     expect(view.queryByText('Meals, Maintenance, Trips, Occasions & Chores')).toBeNull();
     await fireEvent.press(view.getByLabelText('Add-ons'));
     expect(mockNavigate).toHaveBeenCalledWith('AddOns');
+  });
+});
+
+describe('CalendarsScreen archive', () => {
+  beforeEach(() => {
+    mockSetArchived.mockClear();
+    mockOwned.ids = new Set(['recipes', 'maintenance', 'trips', 'birthdays', 'chores']);
+    mockCustom.list = [customCal({ id: 'custom-old', name: 'Old Team', sharedWithHousehold: true })];
+    mockArchived.ids = [];
+    mockOrder.ids = [];
+    mockGroupOrder.keys = [];
+  });
+  afterEach(cleanup);
+
+  it('every row offers a swipe Archive action that archives it (no confirm)', async () => {
+    const view = await render(<CalendarsScreen />);
+    await fireEvent.press(view.getByLabelText('Archive Old Team'));
+    expect(mockSetArchived).toHaveBeenCalledWith('custom-old', true);
+    expect(view.getByLabelText('Archive Activities')).toBeTruthy();
+    // No ARCHIVED section while nothing is archived.
+    expect(view.queryByLabelText(/Archived calendars/)).toBeNull();
+  });
+
+  it('archived calendars leave their section for a collapsed ARCHIVED section', async () => {
+    mockArchived.ids = ['custom-old', 'activities'];
+    const view = await render(<CalendarsScreen />);
+    // Collapsed: neither row renders until the header is tapped.
+    expect(view.queryByLabelText('Old Team calendar')).toBeNull();
+    expect(view.queryByLabelText('Activities calendar')).toBeNull();
+    expect(view.getByText('ARCHIVED · 2')).toBeTruthy();
+    await fireEvent.press(view.getByLabelText('Archived calendars, 2'));
+    expect(view.getByLabelText('Old Team calendar')).toBeTruthy();
+    await fireEvent.press(view.getByLabelText('Unarchive Old Team'));
+    expect(mockSetArchived).toHaveBeenCalledWith('custom-old', false);
   });
 });

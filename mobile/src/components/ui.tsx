@@ -1257,12 +1257,19 @@ export function SwipeableRow({
   children,
   onDelete,
   label = 'Delete',
+  icon = 'trash-outline',
+  color,
   actionStyle,
   accessibilityLabel,
 }: {
   children: React.ReactNode;
+  // Fires when the revealed action is tapped. Named for the default (delete);
+  // a non-destructive action (Archive) passes its own label/icon/color.
   onDelete: () => void;
   label?: string;
+  icon?: keyof typeof Ionicons.glyphMap;
+  // Action fill; defaults to the destructive red.
+  color?: string;
   actionStyle?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
 }) {
@@ -1329,7 +1336,7 @@ export function SwipeableRow({
 
   return (
     <View style={styles.swipeWrap} onLayout={(e) => setRowHeight(e.nativeEvent.layout.height)}>
-      <RNAnimated.View style={[styles.swipeAction, actionStyle, { transform: [{ translateX }] }]}>
+      <RNAnimated.View style={[styles.swipeAction, color ? { backgroundColor: color } : null, actionStyle, { transform: [{ translateX }] }]}>
         <TouchableOpacity
           style={styles.swipeActionBtn}
           onPress={() => {
@@ -1342,7 +1349,7 @@ export function SwipeableRow({
         >
           {rowHeight >= SWIPE_ICON_MIN_HEIGHT ? (
             <>
-              <Ionicons name="trash-outline" size={22} color="#fff" />
+              <Ionicons name={icon} size={22} color="#fff" />
               <Text style={styles.swipeActionText}>{label}</Text>
             </>
           ) : (
