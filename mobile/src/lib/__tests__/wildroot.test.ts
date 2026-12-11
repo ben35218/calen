@@ -28,7 +28,8 @@ jest.mock('../../../modules/calen-widget', () => ({
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  buildWildrootToday,
+  addLocalDays,
+  buildWildrootFile,
   captureWildrootLink,
   hexColor,
   isWildrootUrl,
@@ -159,19 +160,20 @@ describe('pending link', () => {
   });
 });
 
-describe('buildWildrootToday', () => {
+describe('buildWildrootFile', () => {
   const DATE = '2026-12-10';
   const NOW = new Date('2026-12-10T07:00:00');
   const colors: Record<string, string> = { 'custom-kids': '#AB47BC', activities: '#388E3C' };
   const base = {
-    date: DATE,
+    from: DATE,
+    to: DATE,
     now: NOW,
     calendarIds: ['custom-kids'],
     calendarName: 'Kids',
     colorFor: (id: string) => colors[id] ?? '#9E9E9E',
   };
 
-  it('keeps the chosen calendar plus Wildroot-origin events, in the exact shape', () => {
+  it('keeps the chosen calendar plus Wildroot-origin events, in the exact v2 shape', () => {
     const events = [
       { _id: 'k1', title: 'Piano', calendarType: 'custom-kids', allDay: false,
         startDate: local('2026-12-10T15:00:00'), endDate: local('2026-12-10T15:45:00'), location: 'Studio' },
@@ -183,16 +185,17 @@ describe('buildWildrootToday', () => {
       { _id: 'k2', title: 'Cancelled class', calendarType: 'custom-kids', allDay: false, cancelled: true,
         startDate: local('2026-12-10T12:00:00'), endDate: local('2026-12-10T13:00:00') },
     ] as any[];
-    const out = buildWildrootToday({ ...base, events });
+    const out = buildWildrootFile({ ...base, events });
     expect(out).toEqual({
-      version: 1,
+      version: 2,
       generatedAt: NOW.toISOString(),
-      date: DATE,
+      from: DATE,
+      to: DATE,
       calendarName: 'Kids',
       events: [
-        { id: 'w1', title: 'Pond dipping', start: '09:30', end: '11:00', allDay: false, location: '',
+        { date: DATE, id: 'w1', title: 'Pond dipping', start: '09:30', end: '11:00', allDay: false, location: '',
           color: '#388e3c', wildrootSlug: 'pond-dipping' },
-        { id: 'k1', title: 'Piano', start: '15:00', end: '15:45', allDay: false, location: 'Studio',
+        { date: DATE, id: 'k1', title: 'Piano', start: '15:00', end: '15:45', allDay: false, location: 'Studio',
           color: '#ab47bc', wildrootSlug: null },
       ],
     });
@@ -205,42 +208,72 @@ describe('buildWildrootToday', () => {
       { _id: 'k3', title: 'Museum day', calendarType: 'custom-kids', allDay: true,
         startDate: '2026-12-10T12:00:00.000Z', endDate: '2026-12-10T12:00:00.000Z' },
     ] as any[];
-    const out = buildWildrootToday({ ...base, events });
+    const out = buildWildrootFile({ ...base, events });
     expect(out.events[0]).toEqual({
-      id: 'k3', title: 'Museum day', start: null, end: null, allDay: true, location: '',
+      date: DATE, id: 'k3', title: 'Museum day', start: null, end: null, allDay: true, location: '',
       color: '#ab47bc', wildrootSlug: null,
     });
     // A timed event with no end keeps end: null.
     expect(out.events[1]).toMatchObject({ id: 'k1', start: '15:00', end: null, allDay: false });
   });
 
-  it("clips a span to today's 00:00–23:59", () => {
+  it('groups rows by day across the range, each day sorted, empty days just absent', () => {
+    const events = [
+      { _id: 'k5', title: 'Late', calendarType: 'custom-kids', allDay: false,
+        startDate: local('2026-12-12T18:00:00'), endDate: local('2026-12-12T19:00:00') },
+      { _id: 'k6', title: 'Fair', calendarType: 'custom-kids', allDay: true,
+        startDate: '2026-12-12T12:00:00.000Z', endDate: '2026-12-12T12:00:00.000Z' },
+      { _id: 'k7', title: 'Early', calendarType: 'custom-kids', allDay: false,
+        startDate: local('2026-12-10T08:00:00'), endDate: local('2026-12-10T09:00:00') },
+      // Outside the range: left out.
+      { _id: 'k8', title: 'Later', calendarType: 'custom-kids', allDay: false,
+        startDate: local('2026-12-14T08:00:00'), endDate: local('2026-12-14T09:00:00') },
+    ] as any[];
+    const out = buildWildrootFile({ ...base, from: '2026-12-10', to: '2026-12-13', events });
+    expect(out.from).toBe('2026-12-10');
+    expect(out.to).toBe('2026-12-13');
+    expect(out.events.map((e) => [e.date, e.id])).toEqual([
+      ['2026-12-10', 'k7'],
+      ['2026-12-12', 'k6'],
+      ['2026-12-12', 'k5'],
+    ]);
+  });
+
+  it('puts a multi-day span on every day it touches, clipped to each day', () => {
     const events = [
       { _id: 'k4', title: 'Sleepover', calendarType: 'custom-kids', allDay: false,
         startDate: local('2026-12-09T18:00:00'), endDate: local('2026-12-11T10:00:00') },
+      { _id: 'k9', title: 'Camp', calendarType: 'custom-kids', allDay: true,
+        startDate: '2026-12-10T12:00:00.000Z', endDate: '2026-12-11T12:00:00.000Z' },
     ] as any[];
-    expect(buildWildrootToday({ ...base, events }).events[0]).toMatchObject({ start: '00:00', end: '23:59' });
+    const out = buildWildrootFile({ ...base, from: '2026-12-08', to: '2026-12-12', events });
+    expect(out.events.map((e) => [e.date, e.id, e.start, e.end])).toEqual([
+      ['2026-12-09', 'k4', '18:00', '23:59'],
+      ['2026-12-10', 'k9', null, null],
+      ['2026-12-10', 'k4', '00:00', '23:59'],
+      ['2026-12-11', 'k9', null, null],
+      ['2026-12-11', 'k4', '00:00', '10:00'],
+    ]);
   });
 
-  it("expands a recurring series to today's occurrence with a per-day stable id", () => {
+  it('expands a recurring series to each occurrence with a per-day stable id', () => {
     const series = {
       _id: 'r1', title: 'Swim lessons', calendarType: 'custom-kids', allDay: false,
       startDate: local('2026-12-03T16:00:00'), endDate: local('2026-12-03T17:00:00'),
       recurrence: { freq: 'weekly' },
     };
-    const from = new Date('2026-12-10T00:00:00');
-    const to = new Date('2026-12-11T00:00:00');
-    const today = expandRecurringEvent(series as any, from, to) as any[];
-    expect(today).toHaveLength(1);
-    const out = buildWildrootToday({ ...base, events: today });
-    expect(out.events).toEqual([
-      { id: 'r1@2026-12-10', title: 'Swim lessons', start: '16:00', end: '17:00', allDay: false,
-        location: '', color: '#ab47bc', wildrootSlug: null },
-    ]);
+    const occurrences = expandRecurringEvent(
+      series as any, new Date('2026-12-01T00:00:00'), new Date('2026-12-21T00:00:00'),
+    ) as any[];
+    const out = buildWildrootFile({ ...base, from: '2026-12-01', to: '2026-12-20', events: occurrences });
+    expect(out.events).toEqual(
+      ['2026-12-03', '2026-12-10', '2026-12-17'].map((d) => ({
+        date: d, id: `r1@${d}`, title: 'Swim lessons', start: '16:00', end: '17:00', allDay: false,
+        location: '', color: '#ab47bc', wildrootSlug: null,
+      })),
+    );
   });
-});
 
-describe('buildWildrootToday — several linked calendars', () => {
   it('keeps every linked calendar, each event wearing its own calendar color', () => {
     const events = [
       { _id: 'k1', title: 'Piano', calendarType: 'custom-kids', allDay: false,
@@ -250,24 +283,33 @@ describe('buildWildrootToday — several linked calendars', () => {
       { _id: 'a1', title: 'Grown-up thing', calendarType: 'appointments', allDay: false,
         startDate: local('2026-12-10T10:00:00'), endDate: local('2026-12-10T11:00:00') },
     ] as any[];
-    const colors: Record<string, string> = { 'custom-kids': '#AB47BC', 'custom-school': '#1E88E5' };
-    const out = buildWildrootToday({
+    const colors2: Record<string, string> = { 'custom-kids': '#AB47BC', 'custom-school': '#1E88E5' };
+    const out = buildWildrootFile({
+      ...base,
       events,
-      date: '2026-12-10',
-      now: new Date('2026-12-10T07:00:00'),
       calendarIds: ['custom-kids', 'custom-school'],
       calendarName: 'Kids, School',
-      colorFor: (id) => colors[id] ?? '#9E9E9E',
+      colorFor: (id) => colors2[id] ?? '#9E9E9E',
     });
     expect(out.calendarName).toBe('Kids, School');
     expect(out.events.map((e) => [e.id, e.color])).toEqual([
       ['s1', '#1e88e5'],
       ['k1', '#ab47bc'],
     ]);
-    // The v1 shape is unchanged: no extra per-event keys.
+    // Exactly the v2 per-event keys, nothing more.
     expect(Object.keys(out.events[0]).sort()).toEqual(
-      ['allDay', 'color', 'end', 'id', 'location', 'start', 'title', 'wildrootSlug'],
+      ['allDay', 'color', 'date', 'end', 'id', 'location', 'start', 'title', 'wildrootSlug'],
     );
+  });
+});
+
+describe('addLocalDays', () => {
+  it('walks local calendar days across month, year and DST edges', () => {
+    expect(addLocalDays('2026-12-10', -30)).toBe('2026-11-10');
+    expect(addLocalDays('2026-12-10', 90)).toBe('2027-03-10');
+    expect(addLocalDays('2026-03-07', 1)).toBe('2026-03-08');
+    expect(addLocalDays('2026-03-08', 1)).toBe('2026-03-09');
+    expect(addLocalDays('2026-11-01', 1)).toBe('2026-11-02');
   });
 });
 
@@ -331,6 +373,22 @@ describe('refreshWildrootToday / per-calendar links', () => {
     await refreshWildrootToday();
     expect(setWildrootTodayJson).not.toHaveBeenCalled();
     expect(clearWildrootTodayFile).toHaveBeenCalled();
+  });
+
+  it('writes version 2 covering 30 days back through 90 ahead, from one load', async () => {
+    await setWildrootCalendarShared('custom-kids', true);
+    const today = ymd(new Date());
+    const [y, m, d] = today.split('-').map(Number);
+    const file = written();
+    expect(file.version).toBe(2);
+    expect(file.from).toBe(ymd(new Date(y, m - 1, d - 30)));
+    expect(file.to).toBe(ymd(new Date(y, m - 1, d + 90)));
+    expect(file.events).toEqual([expect.objectContaining({ date: today, id: 'k1' })]);
+    expect(loadCalendarData).toHaveBeenCalledTimes(1);
+    expect(loadCalendarData).toHaveBeenCalledWith({
+      from: new Date(y, m - 1, d - 30).toISOString(),
+      to: new Date(y, m - 1, d + 91).toISOString(),
+    });
   });
 
   it('linking calendars one by one writes all of them; unlinking the last deletes the file', async () => {
