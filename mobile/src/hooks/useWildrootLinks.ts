@@ -4,11 +4,11 @@ import { StackActions, type NavigationContainerRefWithCurrent } from '@react-nav
 import { isUnlocked, subscribeLockState } from '../lib/e2ee';
 import {
   captureWildrootLink,
-  getWildrootShare,
   newEventPrefill,
   peekPendingWildrootLink,
   subscribePendingWildrootLink,
   takePendingWildrootLink,
+  wildrootDefaultCalendar,
 } from '../lib/wildroot';
 import type { RootStackParamList } from '../navigation/types';
 
@@ -64,7 +64,7 @@ export function useWildrootLinks(
         if (++tries <= 40) timer = setTimeout(attempt, 150);
         return;
       }
-      const { calendarId } = await getWildrootShare();
+      const calendarId = await wildrootDefaultCalendar();
       if (cancelled || !isUnlocked()) return;
       const link = takePendingWildrootLink();
       if (!link) return;

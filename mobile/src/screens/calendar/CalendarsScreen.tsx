@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, ScrollView, StyleSheet, TouchableOpacity, Platform } from 'react-native';
+import { View, ScrollView, StyleSheet, TouchableOpacity } from 'react-native';
 import { Text } from '../../components/Text';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
@@ -15,7 +15,7 @@ import {
 } from '../../lib/calendarPrefs';
 import { SwipeableRow } from '../../components/ui';
 import type { CalendarGroupItem } from '../../hooks/useCalendarGroups';
-import WildrootShareCard from '../../components/WildrootShareCard';
+import { useWildrootShare } from '../../lib/wildroot';
 import { useCalendarGroups } from '../../hooks/useCalendarGroups';
 import { ADDON_CALENDAR_IDS, useOwnedAddons } from '../../lib/addons';
 import { useBilling } from '../../hooks/useBilling';
@@ -66,6 +66,9 @@ export default function CalendarsScreen() {
   // Locked add-on calendars leave the HOUSEHOLD group and are named on the
   // storefront row below it instead.
   const { groups, archived } = useCalendarGroups();
+  // Calendars linked to Wildroot wear a "Wildroot" note on their row; the link
+  // itself is set on the calendar's Edit Calendar screen (lib/wildroot).
+  const { isShared: inWildroot } = useWildrootShare();
   // The ARCHIVED section starts collapsed — the point of archiving is to get
   // calendars out of the way — and its header row expands it in place.
   const [archiveOpen, setArchiveOpen] = useState(false);
@@ -148,7 +151,7 @@ export default function CalendarsScreen() {
     const tint = calColors[cal.id] ?? cal.color;
     return (
       <View key={cal.id} style={styles.row}>
-        {toggleArea(cal.id, cal.name, tint, on)}
+        {toggleArea(cal.id, cal.name, tint, on, inWildroot(cal.id) ? 'Wildroot' : null)}
         {link ? (
           <TouchableOpacity
             style={[styles.openPill, { borderColor: tint }]}
@@ -190,7 +193,7 @@ export default function CalendarsScreen() {
       : !cal.sharedWithHousehold && sharedCount > 0
       ? `Shared by you · ${sharedCount} ${sharedCount === 1 ? 'contact' : 'contacts'}`
       : null;
-    const subtitle = [kind, direction].filter(Boolean).join(' · ') || null;
+    const subtitle = [kind, direction, inWildroot(cal.id) ? 'Wildroot' : null].filter(Boolean).join(' · ') || null;
     return (
       <View key={cal.id} style={styles.row}>
         {toggleArea(cal.id, cal.name, cal.color, on, subtitle)}
@@ -307,10 +310,6 @@ export default function CalendarsScreen() {
           <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
         </TouchableOpacity>
       </View>
-
-      {/* Wildroot (iOS, on-device only): today's events from one calendar go
-          to the companion app through the shared App Group file. */}
-      {Platform.OS === 'ios' ? <WildrootShareCard style={styles.wildroot} /> : null}
     </ScrollView>
   );
 }
@@ -335,7 +334,6 @@ const styles = StyleSheet.create({
   infoBtn: { padding: 6 },
   storeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: 12, paddingHorizontal: spacing.md, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border, marginTop: spacing.sm },
   storeTitle: { fontSize: 15, fontWeight: '600', color: colors.text },
-  wildroot: { marginTop: spacing.lg },
   manageCard: { backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
   manageRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 12, paddingHorizontal: spacing.md },
   manageText: { flex: 1, fontSize: 15, fontWeight: '600', color: colors.text },

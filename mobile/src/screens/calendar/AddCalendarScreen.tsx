@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Keyboard } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, ActivityIndicator, Alert, Keyboard, Platform } from 'react-native';
 import { Text } from '../../components/Text';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
@@ -20,6 +20,7 @@ import {
 } from '../../lib/calendarPrefs';
 import type { CountryCode } from '../../lib/holidays';
 import { detectHomeRegion } from '../../lib/homeRegion';
+import { useWildrootShare, wildrootEligible } from '../../lib/wildroot';
 import { refreshFeed, getFeedMeta, dropFeedCache, FeedError } from '../../lib/calendarFeeds';
 import { Screen, Input, RevealWrap, SectionTitle, Button, SwitchRow, useHeaderCheckButton, ColorPicker } from '../../components/ui';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
@@ -86,6 +87,9 @@ export default function AddCalendarScreen() {
   const { colors: calColors, setColor: setDefaultColor } = useCalendarColors();
   const { deleteDefault } = useDeletedDefaultCalendars();
   const { archivedIds, setArchived } = useArchivedCalendars();
+  // Show in Wildroot (lib/wildroot): a device-local link per calendar, applied
+  // at once like Archive — not part of the form's unsaved edits.
+  const { isShared: inWildroot, setShared: setInWildroot } = useWildrootShare();
   const { mutedIds: defaultMutedIds, setAlertsEnabled: setDefaultAlerts } = useDefaultCalendarAlerts();
   const defaultDef = calendarId && DELETABLE_DEFAULT_IDS.includes(calendarId)
     ? CALENDARS.find((c) => c.id === calendarId)
@@ -763,6 +767,26 @@ export default function AddCalendarScreen() {
             </View>
           </GroupCard>
           <Text style={styles.hint}>Allow events on this calendar to display alerts.</Text>
+        </>
+      ) : null}
+
+      {/* Wildroot (iOS): this calendar's events on Wildroot's Today page.
+          Any number of calendars can be linked; on-device only. */}
+      {Platform.OS === 'ios' && calendarId && (isDefault || existing) &&
+      wildrootEligible(calendarId, existing) ? (
+        <>
+          <SectionTitle>Wildroot</SectionTitle>
+          <GroupCard>
+            <View style={fs.groupPad}>
+              <SwitchRow
+                label="Show in Wildroot"
+                value={inWildroot(calendarId)}
+                onValueChange={(on) => void setInWildroot(calendarId, on)}
+                color={color}
+              />
+            </View>
+          </GroupCard>
+          <Text style={styles.hint}>Events from this calendar are shared with Wildroot on this phone only.</Text>
         </>
       ) : null}
 

@@ -4,14 +4,20 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 // Wildroot bridge (spec: features/calendar.md — Wildroot). Pins the contract
 // Wildroot already ships against: the `householdcalendar://new-event` link
 // parser + its EventForm prefill, and the `wildroot-today.json` writer
-// (filtering to the chosen calendar + Wildroot-origin events, all-day rows,
-// recurring occurrences, the slug) plus the setting's write/clear wiring.
+// (filtering to the linked calendars + Wildroot-origin events, all-day rows,
+// recurring occurrences, the slug) plus the per-calendar link setting, its
+// write/clear wiring, and the one-time "Show in Wildroot?" offer.
 
 jest.mock('../calendarData', () => ({ loadCalendarData: jest.fn() }));
 jest.mock('../calendarPrefs', () => ({
   CALENDARS: [{ id: 'activities', name: 'Activities', color: '#388E3C', group: 'basic' }],
   getCalendarColorMap: jest.fn(async () => ({ activities: '#388E3C' })),
-  getCustomCalendars: jest.fn(async () => [{ id: 'custom-kids', name: 'Kids', color: '#AB47BC' }]),
+  getCustomCalendars: jest.fn(async () => [
+    { id: 'custom-kids', name: 'Kids', color: '#AB47BC', access: 'full' },
+    { id: 'custom-school', name: 'School', color: '#1E88E5', access: 'full', feedUrl: 'https://school.example/cal.ics' },
+    { id: 'custom-holidays', name: 'Holidays', color: '#D32F2F', access: 'full', holiday: { country: 'CA' } },
+    { id: 'custom-shared', name: 'Shared', color: '#43A047', access: 'view' },
+  ]),
 }));
 jest.mock('../e2ee', () => ({ isUnlocked: jest.fn(() => true) }));
 jest.mock('../../../modules/calen-widget', () => ({
@@ -29,9 +35,14 @@ import {
   newEventPrefill,
   parseNewEventLink,
   refreshWildrootToday,
+  getWildrootShare,
+  offerWildrootLink,
+  parseWildrootShare,
   resetWildrootShare,
-  setWildrootShare,
+  setWildrootCalendarShared,
   takePendingWildrootLink,
+  wildrootDefaultCalendar,
+  wildrootEligible,
   wildrootSlugFromUrl,
 } from '../wildroot';
 import { loadCalendarData } from '../calendarData';
@@ -39,6 +50,7 @@ import { isUnlocked } from '../e2ee';
 import { clearWildrootTodayFile, setWildrootTodayJson, wildrootBridgeAvailable } from '../../../modules/calen-widget';
 import { expandRecurringEvent } from '@household/calendar';
 import { ymd } from '../calendar';
+import { Alert } from 'react-native';
 
 const enc = encodeURIComponent;
 const local = (s: string) => new Date(s).toISOString();
@@ -154,7 +166,7 @@ describe('buildWildrootToday', () => {
   const base = {
     date: DATE,
     now: NOW,
-    calendarId: 'custom-kids',
+    calendarIds: ['custom-kids'],
     calendarName: 'Kids',
     colorFor: (id: string) => colors[id] ?? '#9E9E9E',
   };
@@ -228,6 +240,63 @@ describe('buildWildrootToday', () => {
   });
 });
 
+describe('buildWildrootToday — several linked calendars', () => {
+  it('keeps every linked calendar, each event wearing its own calendar color', () => {
+    const events = [
+      { _id: 'k1', title: 'Piano', calendarType: 'custom-kids', allDay: false,
+        startDate: local('2026-12-10T15:00:00'), endDate: local('2026-12-10T16:00:00') },
+      { _id: 's1', title: 'Field trip', calendarType: 'custom-school', allDay: true,
+        startDate: '2026-12-10T12:00:00.000Z' },
+      { _id: 'a1', title: 'Grown-up thing', calendarType: 'appointments', allDay: false,
+        startDate: local('2026-12-10T10:00:00'), endDate: local('2026-12-10T11:00:00') },
+    ] as any[];
+    const colors: Record<string, string> = { 'custom-kids': '#AB47BC', 'custom-school': '#1E88E5' };
+    const out = buildWildrootToday({
+      events,
+      date: '2026-12-10',
+      now: new Date('2026-12-10T07:00:00'),
+      calendarIds: ['custom-kids', 'custom-school'],
+      calendarName: 'Kids, School',
+      colorFor: (id) => colors[id] ?? '#9E9E9E',
+    });
+    expect(out.calendarName).toBe('Kids, School');
+    expect(out.events.map((e) => [e.id, e.color])).toEqual([
+      ['s1', '#1e88e5'],
+      ['k1', '#ab47bc'],
+    ]);
+    // The v1 shape is unchanged: no extra per-event keys.
+    expect(Object.keys(out.events[0]).sort()).toEqual(
+      ['allDay', 'color', 'end', 'id', 'location', 'start', 'title', 'wildrootSlug'],
+    );
+  });
+});
+
+describe('wildrootEligible / parseWildrootShare', () => {
+  it('offers event calendars only', () => {
+    expect(wildrootEligible('activities')).toBe(true);
+    expect(wildrootEligible('appointments')).toBe(true);
+    expect(wildrootEligible('chores')).toBe(false);
+    expect(wildrootEligible('recipes')).toBe(false);
+    expect(wildrootEligible('custom-kids', { holiday: undefined })).toBe(true);
+    expect(wildrootEligible('custom-holidays', { holiday: { country: 'CA' } })).toBe(false);
+    expect(wildrootEligible('custom-gone', null)).toBe(false);
+  });
+
+  it("reads the list, and carries over build 52's single-calendar setting", () => {
+    expect(parseWildrootShare({ calendarIds: ['custom-kids', 'activities', 'custom-kids', 3] })).toEqual({
+      calendarIds: ['custom-kids', 'activities'], prompted: true,
+    });
+    expect(parseWildrootShare({ enabled: true, calendarId: 'custom-kids' })).toEqual({
+      calendarIds: ['custom-kids'], prompted: true,
+    });
+    // Switched off in build 52: nothing linked, but the user has seen the feature.
+    expect(parseWildrootShare({ enabled: false, calendarId: 'custom-kids' })).toEqual({
+      calendarIds: [], prompted: true,
+    });
+    expect(parseWildrootShare(null)).toEqual({ calendarIds: [], prompted: false });
+  });
+});
+
 describe('hexColor', () => {
   it('normalises to #rrggbb', () => {
     expect(hexColor('#ABC')).toBe('#aabbcc');
@@ -237,17 +306,17 @@ describe('hexColor', () => {
   });
 });
 
-describe('refreshWildrootToday / setting', () => {
+describe('refreshWildrootToday / per-calendar links', () => {
+  const todayNoon = () => ymd(new Date()) + 'T12:00:00.000Z';
   beforeEach(async () => {
     jest.clearAllMocks();
     (wildrootBridgeAvailable as jest.Mock).mockReturnValue(true);
     (isUnlocked as jest.Mock).mockReturnValue(true);
     (loadCalendarData as jest.Mock).mockResolvedValue({
       events: [
-        { _id: 'k1', title: 'Piano', calendarType: 'custom-kids', allDay: true,
-          startDate: ymd(new Date()) + 'T12:00:00.000Z' },
-        { _id: 'a1', title: 'Other', calendarType: 'activities', allDay: true,
-          startDate: ymd(new Date()) + 'T12:00:00.000Z' },
+        { _id: 'k1', title: 'Piano', calendarType: 'custom-kids', allDay: true, startDate: todayNoon() },
+        { _id: 'a1', title: 'Park day', calendarType: 'activities', allDay: true, startDate: todayNoon() },
+        { _id: 'p1', title: 'Other', calendarType: 'appointments', allDay: true, startDate: todayNoon() },
       ],
       tasks: [], chores: [], recipes: [], trips: [], occasions: [], groceryShopping: [],
     });
@@ -255,29 +324,39 @@ describe('refreshWildrootToday / setting', () => {
     jest.clearAllMocks();
   });
 
-  it('is off by default: refreshing deletes the file and writes nothing', async () => {
+  const written = () =>
+    JSON.parse((setWildrootTodayJson as jest.Mock).mock.calls.at(-1)[0]);
+
+  it('nothing linked by default: refreshing deletes the file and writes nothing', async () => {
     await refreshWildrootToday();
     expect(setWildrootTodayJson).not.toHaveBeenCalled();
     expect(clearWildrootTodayFile).toHaveBeenCalled();
   });
 
-  it('turning it on writes the chosen calendar; turning it off deletes the file', async () => {
-    await setWildrootShare({ enabled: true, calendarId: 'custom-kids' });
-    expect(setWildrootTodayJson).toHaveBeenCalledTimes(1);
-    const json = JSON.parse((setWildrootTodayJson as jest.Mock).mock.calls[0][0]);
-    expect(json.calendarName).toBe('Kids');
-    expect(json.events.map((e: any) => e.id)).toEqual(['k1']);
-    expect(AsyncStorage.setItem).toHaveBeenCalledWith(
-      'hc_wildroot_share', JSON.stringify({ enabled: true, calendarId: 'custom-kids' }),
+  it('linking calendars one by one writes all of them; unlinking the last deletes the file', async () => {
+    await setWildrootCalendarShared('custom-kids', true);
+    expect(written().calendarName).toBe('Kids');
+    expect(written().events.map((e: any) => e.id)).toEqual(['k1']);
+
+    await setWildrootCalendarShared('activities', true);
+    expect(written().calendarName).toBe('Kids, Activities');
+    expect(written().events.map((e: any) => e.id).sort()).toEqual(['a1', 'k1']);
+    expect(AsyncStorage.setItem).toHaveBeenLastCalledWith(
+      'hc_wildroot_share', JSON.stringify({ calendarIds: ['custom-kids', 'activities'], prompted: true }),
     );
 
-    await setWildrootShare({ enabled: false, calendarId: 'custom-kids' });
+    await setWildrootCalendarShared('custom-kids', false);
+    expect(written().calendarName).toBe('Activities');
+    const writes = (setWildrootTodayJson as jest.Mock).mock.calls.length;
+
+    await setWildrootCalendarShared('activities', false);
     expect(clearWildrootTodayFile).toHaveBeenCalled();
-    expect(setWildrootTodayJson).toHaveBeenCalledTimes(1);
+    expect(setWildrootTodayJson).toHaveBeenCalledTimes(writes);
+    expect((await getWildrootShare()).calendarIds).toEqual([]);
   });
 
   it('leaves the last file alone while locked, and sign-out resets + deletes', async () => {
-    await setWildrootShare({ enabled: true, calendarId: 'custom-kids' });
+    await setWildrootCalendarShared('custom-kids', true);
     jest.clearAllMocks();
     (isUnlocked as jest.Mock).mockReturnValue(false);
     await refreshWildrootToday();
@@ -287,12 +366,62 @@ describe('refreshWildrootToday / setting', () => {
     await resetWildrootShare();
     expect(clearWildrootTodayFile).toHaveBeenCalled();
     expect(AsyncStorage.removeItem).toHaveBeenCalledWith('hc_wildroot_share');
+    expect(await getWildrootShare()).toEqual({ calendarIds: [], prompted: false });
   });
 
   it('is a no-op on a binary without the bridge', async () => {
     (wildrootBridgeAvailable as jest.Mock).mockReturnValue(false);
-    await setWildrootShare({ enabled: true, calendarId: 'custom-kids' });
+    await setWildrootCalendarShared('custom-kids', true);
     expect(setWildrootTodayJson).not.toHaveBeenCalled();
     expect(clearWildrootTodayFile).not.toHaveBeenCalled();
+  });
+
+  it('a Wildroot idea lands in the first linked calendar that takes new events', async () => {
+    expect(await wildrootDefaultCalendar()).toBeNull();
+    // A subscription and a view-only calendar can't take a new event; skipped.
+    await setWildrootCalendarShared('custom-school', true);
+    await setWildrootCalendarShared('custom-shared', true);
+    expect(await wildrootDefaultCalendar()).toBeNull();
+    await setWildrootCalendarShared('custom-kids', true);
+    await setWildrootCalendarShared('activities', true);
+    expect(await wildrootDefaultCalendar()).toBe('custom-kids');
+  });
+});
+
+describe('offerWildrootLink', () => {
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    (wildrootBridgeAvailable as jest.Mock).mockReturnValue(true);
+    await resetWildrootShare();
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  });
+
+  it('asks once; "Show in Wildroot" links the calendar', async () => {
+    await offerWildrootLink('custom-kids', 'Kids');
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    const [title, , buttons] = (Alert.alert as jest.Mock).mock.calls[0];
+    expect(title).toBe('Show Kids in Wildroot?');
+    await (buttons as any[]).find((b) => b.text === 'Show in Wildroot').onPress();
+    await new Promise((r) => setTimeout(r, 0));
+    expect((await getWildrootShare()).calendarIds).toEqual(['custom-kids']);
+
+    await offerWildrootLink('activities', 'Activities');
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+  });
+
+  it('"Not Now" settles it too, and a non-event calendar is never offered', async () => {
+    await offerWildrootLink('chores', 'Chores');
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await offerWildrootLink('activities', 'Activities');
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    await offerWildrootLink('activities', 'Activities');
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect((await getWildrootShare()).calendarIds).toEqual([]);
+  });
+
+  it('never asks once a calendar is linked (linking counts as having answered)', async () => {
+    await setWildrootCalendarShared('activities', true);
+    await offerWildrootLink('custom-kids', 'Kids');
+    expect(Alert.alert).not.toHaveBeenCalled();
   });
 });
