@@ -42,8 +42,6 @@ jest.mock('react-native-reanimated', () => {
     withSequence: (v: unknown) => v,
   };
 });
-// The Share-with-Wildroot card has its own contract (lib/wildroot tests).
-jest.mock('../../../components/WildrootShareCard', () => () => null);
 
 // The household member-count query (drives solo-household group merging).
 // useQuery is mocked so the real householdApi is never called.
@@ -127,6 +125,12 @@ jest.mock('../../../hooks/useBilling', () => ({
       },
     },
   }),
+}));
+
+// Which calendars show in Wildroot (lib/wildroot) — parameterized per test.
+const mockWildroot = { ids: [] as string[] };
+jest.mock('../../../lib/wildroot', () => ({
+  useWildrootShare: () => ({ isShared: (id: string) => mockWildroot.ids.includes(id) }),
 }));
 
 import CalendarsScreen from '../CalendarsScreen';
@@ -239,6 +243,19 @@ describe('CalendarsScreen grouping', () => {
     const view = await render(<CalendarsScreen />);
     expect(view.getByText('Shared by you · 2 contacts')).toBeTruthy();
     expect(view.getByText('Shared with you')).toBeTruthy();
+  });
+
+  it('calendars shown in Wildroot say so on their row', async () => {
+    mockCustom.list = [
+      customCal({ id: 'custom-kids', name: 'Kids', sharedWithHousehold: true }),
+      customCal({ id: 'custom-out', name: 'Soccer', sharedWith: [{ userId: 'u1', access: 'full' }] }),
+    ];
+    mockWildroot.ids = ['activities', 'custom-kids', 'custom-out'];
+    const view = await render(<CalendarsScreen />);
+    // Built-in and household-wide rows: just the note; a shared row appends it.
+    expect(view.getAllByText('Wildroot')).toHaveLength(2);
+    expect(view.getByText('Shared by you · 1 contact · Wildroot')).toBeTruthy();
+    mockWildroot.ids = [];
   });
 
   it('household-wide custom calendars carry no direction subtitle (the group says it)', async () => {

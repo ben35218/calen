@@ -65,6 +65,7 @@ import { RepeatRule, WeekdayKind, isCustomRule, repeatSummary } from '../../lib/
 import { useRepeatDraft, clearRepeatDraft } from '../../lib/repeatDraft';
 import { useLocationDraft, clearLocationDraft } from '../../lib/locationDraft';
 import { rebindDetailBelow } from '../../navigation/rebindDetailBelow';
+import { isWildrootUrl, offerWildrootLink } from '../../lib/wildroot';
 import { CalendarStackParamList } from '../../navigation/CalendarNavigator';
 import { colors, spacing } from '../../theme';
 
@@ -1158,6 +1159,12 @@ export default function EventFormScreen() {
         rebindDetailBelow(navigation, 'EventDetail', { eventId: res.data._id, date: form.date });
       } else {
         navigation.goBack();
+      }
+      // The first event saved from a Wildroot link while no calendar shows in
+      // Wildroot: offer, once, to show this calendar there (lib/wildroot).
+      if (!isEdit && isWildrootUrl(form.url)) {
+        const calName = calendarOptions.find((o) => o.value === form.calendarType)?.label ?? 'this calendar';
+        void offerWildrootLink(form.calendarType, String(calName)).catch(() => {});
       }
     },
     // Surface save failures (e.g. the E2EE write-guard rejecting a locked save)

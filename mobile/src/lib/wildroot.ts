@@ -7,11 +7,12 @@
 //   New Event form prefilled (parseNewEventLink + newEventPrefill). The person
 //   reviews it and taps Save; nothing saves on its own.
 //
-//   Calen → Wildroot: while "Share with Wildroot" is on, Calen writes today's
-//   events from ONE chosen calendar (plus any event that came from Wildroot)
-//   to `wildroot-today.json` in the shared App Group container, through the
+//   Calen → Wildroot: while one or more calendars are linked ("Show in
+//   Wildroot" on each calendar's Edit Calendar screen), Calen writes today's
+//   events from those calendars (plus any event that came from Wildroot) to
+//   `wildroot-today.json` in the shared App Group container, through the
 //   widget's native module with the widget's file protection. Wildroot only
-//   reads it. Off / sign-out / household change delete it.
+//   reads it. Unlinking the last calendar / sign-out / household change delete it.
 //
 // Provenance: an event "came from Wildroot" when its sealed `url` is a
 // `wildroot://ideas/<slug>` link. The url rides inside the event's E2EE seal
@@ -152,7 +153,7 @@ function plusHour(hhmm: string): string {
 
 // The EventForm `prefill` for a link: form-state keys only. No start time →
 // an all-day event; a start without an end → one hour (Apple's default),
-// capped at 23:59. `calendarId` is the Share-with-Wildroot calendar, if any.
+// capped at 23:59. `calendarId` is the linked calendar ideas land in, if any.
 export function newEventPrefill(link: WildrootNewEvent, calendarId?: string | null): Record<string, unknown> {
   const out: Record<string, unknown> = { title: link.title, allDay: !link.start };
   if (link.date) out.date = link.date;
@@ -200,15 +201,46 @@ export function subscribePendingWildrootLink(fn: () => void): () => void {
 }
 
 // ── Setting (device-local) ──────────────────────────────────────────────────
+// Which calendars this phone shows in Wildroot: zero or more ids, oldest link
+// first (the first writable one is where Wildroot ideas land). Set per calendar
+// from its Edit Calendar screen; `prompted` records that the one-time "Show
+// this calendar in Wildroot?" offer (after the first Wildroot event is saved)
+// has been made.
 
 const SHARE_KEY = 'hc_wildroot_share';
 
 export interface WildrootShare {
-  enabled: boolean;
-  calendarId: string | null;
+  calendarIds: string[];
+  prompted: boolean;
 }
 
-export const DEFAULT_WILDROOT_SHARE: WildrootShare = { enabled: false, calendarId: null };
+export const DEFAULT_WILDROOT_SHARE: WildrootShare = { calendarIds: [], prompted: false };
+
+// Calendars whose events can go to Wildroot: the event calendars (built-in
+// Activities / Appointments, any custom calendar including subscriptions).
+// Holiday calendars and the feature calendars (chores, meals, …) hold no
+// events, so they never offer it.
+const BUILT_IN_EVENT_CALENDARS = ['activities', 'appointments'];
+export function wildrootEligible(id: string, custom?: { holiday?: unknown } | null): boolean {
+  if (BUILT_IN_EVENT_CALENDARS.includes(id)) return true;
+  return id.startsWith('custom-') && !!custom && !custom.holiday;
+}
+
+// Stored shape → state. Accepts the build-52 single-calendar form
+// ({enabled, calendarId}) so an early tester keeps their link.
+export function parseWildrootShare(raw: unknown): WildrootShare {
+  const saved = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  let ids: string[] = [];
+  if (Array.isArray(saved.calendarIds)) {
+    ids = saved.calendarIds.filter((v): v is string => typeof v === 'string' && !!v);
+  } else if (saved.enabled === true && typeof saved.calendarId === 'string' && saved.calendarId) {
+    ids = [saved.calendarId];
+  }
+  return {
+    calendarIds: [...new Set(ids)],
+    prompted: saved.prompted === true || ids.length > 0 || typeof saved.calendarId === 'string',
+  };
+}
 
 let shareState: WildrootShare | null = null;
 let shareLoad: Promise<void> | null = null;
@@ -219,11 +251,7 @@ function ensureShareLoaded(): Promise<void> {
     shareLoad = (async () => {
       try {
         const raw = await AsyncStorage.getItem(SHARE_KEY);
-        const saved = raw ? JSON.parse(raw) : {};
-        shareState = {
-          enabled: saved.enabled === true,
-          calendarId: typeof saved.calendarId === 'string' && saved.calendarId ? saved.calendarId : null,
-        };
+        shareState = parseWildrootShare(raw ? JSON.parse(raw) : null);
       } catch {
         shareState = { ...DEFAULT_WILDROOT_SHARE };
       }
@@ -233,26 +261,48 @@ function ensureShareLoaded(): Promise<void> {
   return shareLoad;
 }
 
-export async function getWildrootShare(): Promise<WildrootShare> {
-  await ensureShareLoaded();
-  return { ...(shareState ?? DEFAULT_WILDROOT_SHARE) };
+function currentShare(): WildrootShare {
+  const s = shareState ?? DEFAULT_WILDROOT_SHARE;
+  return { calendarIds: [...s.calendarIds], prompted: s.prompted };
 }
 
-export async function setWildrootShare(next: WildrootShare): Promise<void> {
+export async function getWildrootShare(): Promise<WildrootShare> {
   await ensureShareLoaded();
-  shareState = { ...next };
+  return currentShare();
+}
+
+async function writeShare(next: WildrootShare): Promise<void> {
+  shareState = { calendarIds: [...next.calendarIds], prompted: next.prompted };
   shareSubs.forEach((fn) => fn());
   await AsyncStorage.setItem(SHARE_KEY, JSON.stringify(shareState)).catch(() => {});
-  // Apply right away: on → write today's file, off → delete it. A pass that
-  // started under the old setting finishes first, then a fresh one runs.
+}
+
+// Link or unlink one calendar, and apply it right away: the file is rewritten
+// with the new set, or deleted when the last calendar is unlinked. A pass that
+// started under the old set finishes first, then a fresh one runs.
+export async function setWildrootCalendarShared(calendarId: string, on: boolean): Promise<void> {
+  await ensureShareLoaded();
+  const cur = currentShare();
+  const has = cur.calendarIds.includes(calendarId);
+  if (on === has) return;
+  await writeShare({
+    calendarIds: on ? [...cur.calendarIds, calendarId] : cur.calendarIds.filter((id) => id !== calendarId),
+    prompted: true,
+  });
   if (inFlight) await inFlight;
   await refreshWildrootToday();
 }
 
-// Sign-out: the setting is the old account's choice, and a different account
+export async function markWildrootPrompted(): Promise<void> {
+  await ensureShareLoaded();
+  if (shareState?.prompted) return;
+  await writeShare({ ...currentShare(), prompted: true });
+}
+
+// Sign-out: the links are the old account's choice, and a different account
 // signing in on this phone must opt in for itself. The file goes too.
 export async function resetWildrootShare(): Promise<void> {
-  shareState = { ...DEFAULT_WILDROOT_SHARE };
+  shareState = { ...DEFAULT_WILDROOT_SHARE, calendarIds: [] };
   shareLoad = Promise.resolve();
   shareSubs.forEach((fn) => fn());
   await AsyncStorage.removeItem(SHARE_KEY).catch(() => {});
@@ -260,16 +310,56 @@ export async function resetWildrootShare(): Promise<void> {
 }
 
 export function useWildrootShare() {
-  const [share, setShare] = useState<WildrootShare>(shareState ?? DEFAULT_WILDROOT_SHARE);
+  const [share, setShare] = useState<WildrootShare>(currentShare());
   useEffect(() => {
-    const sub = () => setShare({ ...(shareState ?? DEFAULT_WILDROOT_SHARE) });
+    const sub = () => setShare(currentShare());
     shareSubs.add(sub);
     ensureShareLoaded().then(sub);
     return () => {
       shareSubs.delete(sub);
     };
   }, []);
-  return { share, setShare: (next: WildrootShare) => setWildrootShare(next) };
+  return {
+    share,
+    isShared: (id: string) => share.calendarIds.includes(id),
+    setShared: (id: string, on: boolean) => setWildrootCalendarShared(id, on),
+  };
+}
+
+// Where a Wildroot link's New Event lands: the first linked calendar an event
+// can be written to (built-in, or a custom one that is not a subscription /
+// holiday and that this user has Full Access to). Null → the form's default.
+export async function wildrootDefaultCalendar(): Promise<string | null> {
+  const { calendarIds } = await getWildrootShare();
+  if (!calendarIds.length) return null;
+  const customs = await getCustomCalendars();
+  return (
+    calendarIds.find((id) => {
+      if (BUILT_IN_EVENT_CALENDARS.includes(id)) return true;
+      const c = customs.find((x) => x.id === id);
+      return !!c && !c.feedUrl && !c.holiday && c.access === 'full';
+    }) ?? null
+  );
+}
+
+// The one-time offer after the first event from a Wildroot link is saved while
+// no calendar is linked: "Show <Calendar> in Wildroot?". Asked once per phone
+// (either answer settles it); iOS builds with the bridge only.
+export async function offerWildrootLink(calendarId: string, calendarName: string): Promise<void> {
+  if (!wildrootBridgeAvailable()) return;
+  const share = await getWildrootShare();
+  if (share.prompted || share.calendarIds.length) return;
+  if (!wildrootEligible(calendarId, calendarId.startsWith('custom-') ? (await getCustomCalendars()).find((c) => c.id === calendarId) : null)) return;
+  await markWildrootPrompted();
+  const { Alert } = require('react-native') as typeof import('react-native');
+  Alert.alert(
+    `Show ${calendarName} in Wildroot?`,
+    `Wildroot's Today page will show today's events from ${calendarName}. They're shared on this phone only. You can change this in the calendar's settings.`,
+    [
+      { text: 'Not Now', style: 'cancel' },
+      { text: 'Show in Wildroot', onPress: () => void setWildrootCalendarShared(calendarId, true) },
+    ],
+  );
 }
 
 // ── Today file ──────────────────────────────────────────────────────────────
@@ -308,25 +398,28 @@ export function hexColor(c: string | undefined): string {
 
 // Pure assembly — exported for tests. `events` are the already-expanded
 // records touching `date` (itemsForDate output: recurring series arrive as
-// today's occurrence). Keeps the chosen calendar's events plus any event that
-// came from Wildroot; skips cancelled ones. Times are local HH:MM, clipped to
+// today's occurrence). Keeps the linked calendars' events plus any event that
+// came from Wildroot; skips cancelled ones. `calendarName` is the linked
+// calendars' names joined ("Kids, School") — the v1 file has one name field,
+// and each event's `color` tells its calendar apart. Times are local HH:MM, clipped to
 // the day (a span that began earlier starts at 00:00; one running past
 // midnight ends at 23:59).
 export function buildWildrootToday(input: {
   events: CalendarEvent[];
   date: string;
   now: Date;
-  calendarId: string;
+  calendarIds: string[];
   calendarName: string;
   colorFor: (calendarId: string) => string;
 }): WildrootToday {
-  const { events, date, now, calendarId, calendarName, colorFor } = input;
+  const { events, date, now, calendarName, colorFor } = input;
+  const linked = new Set(input.calendarIds);
   const rows: WildrootTodayEvent[] = [];
   const seen = new Set<string>();
   for (const e of events) {
     if (e.cancelled) continue;
     const slug = wildrootSlugFromUrl(e.url);
-    if (e.calendarType !== calendarId && !slug) continue;
+    if (!linked.has(e.calendarType) && !slug) continue;
     const recurring = !!e.recurrence?.freq || !!(e as { _instanceDate?: string })._instanceDate;
     const id = recurring ? `${e._id}@${date}` : String(e._id);
     if (seen.has(id)) continue;
@@ -365,22 +458,25 @@ export function buildWildrootToday(input: {
   };
 }
 
-async function calendarNameFor(id: string): Promise<string> {
-  const builtIn = CALENDARS.find((c) => c.id === id);
-  if (builtIn) return builtIn.name;
-  const custom = (await getCustomCalendars()).find((c) => c.id === id);
-  return custom?.name ?? 'Calendar';
+// Linked calendars' names in link order; ids of calendars that no longer
+// exist (deleted since) are left out.
+async function calendarNamesFor(ids: string[]): Promise<string> {
+  const customs = await getCustomCalendars();
+  return ids
+    .map((id) => CALENDARS.find((c) => c.id === id)?.name ?? customs.find((c) => c.id === id)?.name)
+    .filter((n): n is string => !!n)
+    .join(', ');
 }
 
 async function runWildrootRefresh(): Promise<void> {
   if (!wildrootBridgeAvailable()) return;
   const share = await getWildrootShare();
-  if (!share.enabled || !share.calendarId) {
+  if (!share.calendarIds.length) {
     await clearWildrootTodayFile();
     return;
   }
   // Deferred: the data + crypto stack is only needed for an actual write, and
-  // the screens that import this module (Calendars settings) stay light.
+  // the screens that import this module (calendar settings) stay light.
   const { isUnlocked } = require('./e2ee') as typeof import('./e2ee');
   const { loadCalendarData } = require('./calendarData') as typeof import('./calendarData');
   // Locked vault: nothing decrypts. Leave the last file standing (same user's
@@ -394,18 +490,18 @@ async function runWildrootRefresh(): Promise<void> {
   const data = await loadCalendarData({ from: from.toISOString(), to: to.toISOString() });
   const [calColors, calendarName] = await Promise.all([
     getCalendarColorMap(),
-    calendarNameFor(share.calendarId),
+    calendarNamesFor(share.calendarIds),
   ]);
   const today = buildWildrootToday({
     events: itemsForDate(data, date).events,
     date,
     now,
-    calendarId: share.calendarId,
+    calendarIds: share.calendarIds,
     calendarName,
     colorFor: (id) => calColors[id] ?? colorOf(id),
   });
-  // The setting may have flipped off (or to another calendar) mid-pass.
-  if (!shareState?.enabled || shareState.calendarId !== share.calendarId) return;
+  // The links may have changed mid-pass.
+  if (JSON.stringify(shareState?.calendarIds ?? []) !== JSON.stringify(share.calendarIds)) return;
   await setWildrootTodayJson(JSON.stringify(today));
 }
 
