@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import { Linking } from 'react-native';
 import { StackActions, type NavigationContainerRefWithCurrent } from '@react-navigation/native';
 import { isUnlocked, subscribeLockState } from '../lib/e2ee';
+import { calendarApi } from '../api';
 import {
   captureWildrootLink,
   newEventPrefill,
+  openEventRoute,
   peekPendingWildrootLink,
   subscribePendingWildrootLink,
   takePendingWildrootLink,
@@ -17,7 +19,9 @@ import type { RootStackParamList } from '../navigation/types';
 let initialUrlRead = false;
 
 // Wildroot → Calen (spec: features/calendar.md — Wildroot): a
-// `householdcalendar://new-event?…` link opens the New Event form prefilled.
+// `householdcalendar://new-event?…` link opens the New Event form prefilled;
+// a `householdcalendar://event?id=…&date=…` link opens that event's detail
+// view on that day (or the calendar on that day when the event is gone).
 // Links are captured ALWAYS (cold start via getInitialURL, warm via the 'url'
 // event), even signed out or locked, and held in lib/wildroot until `ready`
 // (signed in, past onboarding, full app shell) AND the E2EE vault is unlocked —
@@ -64,13 +68,32 @@ export function useWildrootLinks(
         if (++tries <= 40) timer = setTimeout(attempt, 150);
         return;
       }
-      const calendarId = await wildrootDefaultCalendar();
+      const pending = peekPendingWildrootLink();
+      if (!pending) return;
+      if (pending.kind === 'new-event') {
+        const calendarId = await wildrootDefaultCalendar();
+        if (cancelled || !isUnlocked()) return;
+        // A newer link that arrived meanwhile re-runs this effect instead.
+        if (peekPendingWildrootLink() !== pending) return;
+        takePendingWildrootLink();
+        // push, not navigate: an EventForm already open (mid-edit) stays put
+        // underneath instead of having its params swapped.
+        navRef.dispatch(StackActions.push('EventForm', { prefill: newEventPrefill(pending.link, calendarId) }));
+        return;
+      }
+      // Look the event up before showing anything: a deleted event, or one
+      // from another account, lands on the calendar's day instead of an
+      // error page. openEventRoute never throws.
+      const route = await openEventRoute(pending.link, (id) => calendarApi.getEvent(id));
       if (cancelled || !isUnlocked()) return;
-      const link = takePendingWildrootLink();
-      if (!link) return;
-      // push, not navigate: an EventForm already open (mid-edit) stays put
-      // underneath instead of having its params swapped.
-      navRef.dispatch(StackActions.push('EventForm', { prefill: newEventPrefill(link, calendarId) }));
+      if (peekPendingWildrootLink() !== pending) return;
+      takePendingWildrootLink();
+      try {
+        if (route.name === 'CalendarHome') navRef.navigate('CalendarHome');
+        else navRef.dispatch(StackActions.push(route.name, route.params));
+      } catch {
+        // A navigator mid-teardown (sign-out racing the link) — drop it.
+      }
     };
     // A beat for the first screen of a freshly mounted shell to settle.
     timer = setTimeout(attempt, 250);
