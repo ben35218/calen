@@ -38,6 +38,7 @@ jest.mock('../../../lib/calendarPrefs', () => {
     useCalendarGroupOrder: () => ({ groupOrder: mockGroupOrder.keys, setGroupOrder: mockSetGroupOrder }),
     useCustomCalendars: () => ({ calendars: mockCustom.list }),
     useDeletedDefaultCalendars: () => ({ deletedIds: mockDeleted.ids }),
+    useArchivedCalendars: () => ({ archivedIds: [], setArchived: jest.fn() }),
   };
 });
 

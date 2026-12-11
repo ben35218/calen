@@ -87,6 +87,7 @@ jest.mock('../../../lib/calendarPrefs', () => {
     }),
     useCalendarColors: () => ({ colors: {}, setColor: jest.fn() }),
     useDeletedDefaultCalendars: () => ({ deleteDefault: jest.fn() }),
+    useArchivedCalendars: () => ({ archivedIds: [], setArchived: jest.fn() }),
     useDefaultCalendarAlerts: () => ({ mutedIds: [], setAlertsEnabled: jest.fn() }),
   };
 });

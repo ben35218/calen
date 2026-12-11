@@ -361,6 +361,7 @@ describe('calendar arrangement (account-backed)', () => {
       const { visibility } = prefs.useCalendarVisibility();
       const { deletedIds } = prefs.useDeletedDefaultCalendars();
       const { mutedIds } = prefs.useDefaultCalendarAlerts();
+      const { archivedIds } = prefs.useArchivedCalendars();
       return React.createElement(
         Text,
         null,
@@ -371,6 +372,7 @@ describe('calendar arrangement (account-backed)', () => {
           `weather:${visibility.weather !== false}`,
           `deleted:${deletedIds.join(',')}`,
           `muted:${mutedIds.join(',')}`,
+          `archived:${archivedIds.join(',')}`,
         ].join(' ')
       );
     };
@@ -401,6 +403,7 @@ describe('calendar arrangement (account-backed)', () => {
           hidden: ['weather'],
           deletedDefaults: ['recipes'],
           alertsOff: ['trips'],
+          archived: ['activities'],
         },
       },
     });
@@ -416,6 +419,7 @@ describe('calendar arrangement (account-backed)', () => {
     expect(view.getByText(/weather:false/)).toBeTruthy();
     expect(view.getByText(/deleted:recipes/)).toBeTruthy();
     expect(view.getByText(/muted:trips/)).toBeTruthy();
+    expect(view.getByText(/archived:activities/)).toBeTruthy();
     // Nothing to push back: the device adopted, it didn't seed.
     expect(settingsUpdateMock).not.toHaveBeenCalled();
     view.unmount();
@@ -519,6 +523,44 @@ describe('calendar arrangement (account-backed)', () => {
     expect(JSON.parse(await AsyncStorage.getItem('hc_calendar_group_order'))).toEqual([
       'shared', 'household', 'justMe',
     ]);
+    view.unmount();
+  });
+
+  it('archiving files the calendar AND hides it, in one account push; unarchiving shows it again', async () => {
+    const AsyncStorage = require('@react-native-async-storage/async-storage');
+    await signOutAndBackIn();
+    settingsGetMock.mockResolvedValue({ data: {} });
+
+    const prefs = require('../calendarPrefs') as typeof import('../calendarPrefs');
+    function Probe() {
+      const { archivedIds } = prefs.useArchivedCalendars();
+      const { visibility } = prefs.useCalendarVisibility();
+      return React.createElement(
+        Text,
+        null,
+        `archived:${archivedIds.join(',')} weather:${visibility.weather !== false}`
+      );
+    }
+    const view = await render(React.createElement(Probe));
+    await settle(view);
+    settingsUpdateMock.mockClear();
+
+    await act(async () => {
+      prefs.setCalendarArchived('weather', true);
+      await flush();
+    });
+    expect(view.getByText('archived:weather weather:false')).toBeTruthy();
+    expect(settingsUpdateMock).toHaveBeenCalledTimes(1);
+    expect(settingsUpdateMock).toHaveBeenCalledWith({
+      calendarPrefs: expect.objectContaining({ archived: ['weather'], hidden: ['weather'] }),
+    });
+    expect(JSON.parse(await AsyncStorage.getItem('hc_archived_calendars'))).toEqual(['weather']);
+
+    await act(async () => {
+      prefs.setCalendarArchived('weather', false);
+      await flush();
+    });
+    expect(view.getByText('archived: weather:true')).toBeTruthy();
     view.unmount();
   });
 });

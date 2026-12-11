@@ -85,6 +85,9 @@ const calendarPrefsSchema = new mongoose.Schema({
   deletedDefaults: { type: [String], default: undefined },
   // Calendars whose "Event Alerts" switch is off.
   alertsOff:       { type: [String], default: undefined },
+  // Calendars the user moved to the Archive (collapsed section of the
+  // Calendars view; hidden on the calendar by default).
+  archived:        { type: [String], default: undefined },
 }, { _id: false });
 
 const userSchema = new mongoose.Schema({

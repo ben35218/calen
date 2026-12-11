@@ -53,6 +53,10 @@ const CUSTOM_KEY = 'hc_custom_calendars';
 const CUSTOM_SYNCED_KEY = 'hc_custom_calendars_synced';
 const DELETED_DEFAULTS_KEY = 'hc_deleted_default_calendars';
 const DEFAULT_ALERTS_OFF_KEY = 'hc_default_calendar_alerts_off';
+// Calendars the user moved to the Archive (ids, built-in or custom). An
+// archived calendar is filed in its own collapsed section of the Calendars
+// view and is hidden on the calendar by default. A CACHE of an account setting.
+const ARCHIVED_KEY = 'hc_archived_calendars';
 // Set once the built-in "Vacations" calendar's stored prefs have been remapped
 // from its old id (`vacations`) to `trips` (see migrateVacationsToTrips).
 const TRIPS_RENAME_KEY = 'hc_trips_rename_migrated';
@@ -332,6 +336,7 @@ let customState: CustomCalendar[] | null = null;
 let customServerLoaded = false;
 let deletedDefaultsState: string[] | null = null;
 let defaultAlertsOffState: string[] | null = null;
+let archivedState: string[] | null = null;
 let densityState: MonthDensity | null = null;
 let dayViewState: DayViewMode | null = null;
 let occasionAlertState: OccasionAlertPrefs | null = null;
@@ -348,6 +353,7 @@ const groupOrderSubs = new Set<() => void>();
 const customSubs = new Set<() => void>();
 const deletedSubs = new Set<() => void>();
 const defaultAlertsSubs = new Set<() => void>();
+const archivedSubs = new Set<() => void>();
 const densitySubs = new Set<() => void>();
 const dayViewSubs = new Set<() => void>();
 const occasionAlertSubs = new Set<() => void>();
@@ -487,7 +493,7 @@ async function migrateVacationsToTrips() {
 const ACCOUNT_KEYS = [
   VIS_KEY, HOL_KEY, HOL_DISABLED_KEY, HOL_COUNTRY_KEY, HOL_CALS_KEY, HOL_MIGRATED_KEY,
   COLORS_KEY, ORDER_KEY, GROUP_ORDER_KEY, CUSTOM_KEY, CUSTOM_SYNCED_KEY, DELETED_DEFAULTS_KEY,
-  DEFAULT_ALERTS_OFF_KEY, DENSITY_KEY, DAY_VIEW_KEY, OCCASION_ALERTS_KEY,
+  DEFAULT_ALERTS_OFF_KEY, ARCHIVED_KEY, DENSITY_KEY, DAY_VIEW_KEY, OCCASION_ALERTS_KEY,
   HOLIDAY_ALERTS_KEY,
 ];
 
@@ -502,6 +508,7 @@ export async function resetCalendarPrefs(): Promise<void> {
   groupOrderState = null;
   deletedDefaultsState = null;
   defaultAlertsOffState = null;
+  archivedState = null;
   densityState = null;
   dayViewState = null;
   occasionAlertState = null;
@@ -521,6 +528,7 @@ export async function resetCalendarPrefs(): Promise<void> {
   customSubs.forEach((fn) => fn());
   deletedSubs.forEach((fn) => fn());
   defaultAlertsSubs.forEach((fn) => fn());
+  archivedSubs.forEach((fn) => fn());
   densitySubs.forEach((fn) => fn());
   dayViewSubs.forEach((fn) => fn());
   occasionAlertSubs.forEach((fn) => fn());
@@ -570,7 +578,7 @@ function markPrefsReady() {
 const LOAD_KEYS = [
   VIS_KEY, HOL_MIGRATED_KEY, HOL_CALS_KEY, HOL_COUNTRY_KEY, HOL_DISABLED_KEY, HOL_KEY,
   COLORS_KEY, ORDER_KEY, GROUP_ORDER_KEY, DELETED_DEFAULTS_KEY, DEFAULT_ALERTS_OFF_KEY,
-  OCCASION_ALERTS_KEY, HOLIDAY_ALERTS_KEY, CUSTOM_KEY, DENSITY_KEY, DAY_VIEW_KEY,
+  OCCASION_ALERTS_KEY, HOLIDAY_ALERTS_KEY, CUSTOM_KEY, DENSITY_KEY, DAY_VIEW_KEY, ARCHIVED_KEY,
 ];
 
 async function readLoadKeys(): Promise<Record<string, string | null>> {
@@ -696,6 +704,13 @@ async function ensureLoaded() {
     defaultAlertsOffState = [];
   }
   try {
+    const rawArchived = raw[ARCHIVED_KEY];
+    const parsedArchived = rawArchived ? JSON.parse(rawArchived) : [];
+    archivedState = cleanIdList(parsedArchived) ?? [];
+  } catch {
+    archivedState = [];
+  }
+  try {
     const rawOcc = raw[OCCASION_ALERTS_KEY];
     const parsedOcc = rawOcc ? JSON.parse(rawOcc) : null;
     occasionAlertState = parsedOcc && Array.isArray(parsedOcc.offsets) && typeof parsedOcc.time === 'string'
@@ -755,6 +770,7 @@ async function ensureLoaded() {
   customSubs.forEach((fn) => fn());
   deletedSubs.forEach((fn) => fn());
   defaultAlertsSubs.forEach((fn) => fn());
+  archivedSubs.forEach((fn) => fn());
   densitySubs.forEach((fn) => fn());
   dayViewSubs.forEach((fn) => fn());
   occasionAlertSubs.forEach((fn) => fn());
@@ -985,6 +1001,7 @@ function calendarPrefsPayload(): CalendarPrefsPayload {
     hidden: Object.keys(vis).filter((id) => vis[id] === false),
     deletedDefaults: [...(deletedDefaultsState ?? [])],
     alertsOff: [...(defaultAlertsOffState ?? [])],
+    archived: [...(archivedState ?? [])],
   };
 }
 
@@ -1036,6 +1053,7 @@ function adoptCalendarPrefs(remote: unknown) {
   let visChanged = false;
   let deletedChanged = false;
   let alertsOffChanged = false;
+  let archivedChanged = false;
 
   const rawColors = r?.colors;
   if (rawColors && typeof rawColors === 'object' && !Array.isArray(rawColors)) {
@@ -1114,6 +1132,17 @@ function adoptCalendarPrefs(remote: unknown) {
     seed.alertsOff = [...defaultAlertsOffState!];
   }
 
+  const archived = cleanIdList(r?.archived);
+  if (archived) {
+    if (JSON.stringify(archived) !== JSON.stringify(archivedState ?? [])) {
+      archivedState = archived;
+      AsyncStorage.setItem(ARCHIVED_KEY, JSON.stringify(archived)).catch(() => {});
+      archivedChanged = true;
+    }
+  } else if ((archivedState ?? []).length) {
+    seed.archived = [...archivedState!];
+  }
+
   if (Object.keys(seed).length) settingsApi.update({ calendarPrefs: seed }).catch(() => {});
 
   if (colorsChanged) {
@@ -1125,6 +1154,7 @@ function adoptCalendarPrefs(remote: unknown) {
   if (visChanged) visSubs.forEach((fn) => fn());
   if (deletedChanged) deletedSubs.forEach((fn) => fn());
   if (alertsOffChanged) defaultAlertsSubs.forEach((fn) => fn());
+  if (archivedChanged) archivedSubs.forEach((fn) => fn());
   // A muted-alerts change moves which events the on-device scheduler may
   // notify for, so the rolling reminder window has to be rebuilt.
   return alertsOffChanged;
@@ -1756,6 +1786,44 @@ export function useDefaultCalendarAlerts() {
   }
 
   return { mutedIds, setAlertsEnabled };
+}
+
+// ── Archived calendars hook ─────────────────────────────────────────────────
+// The Archive is where a long calendar list puts the calendars the user rarely
+// needs (Google Calendar's "hide from list", Outlook's collapsed groups):
+// archiving files the calendar under the collapsed ARCHIVED section of the
+// Calendars view AND turns it off on the calendar, so it is out of the way by
+// default. It is not a delete — events, sharing and alerts stay as they are,
+// and the user can still flip an archived calendar on to peek at it.
+// Unarchiving returns it to its audience section and turns it back on (the
+// user is bringing it back because they want it). One push carries both the
+// archive list and the visibility change, so the account never holds half.
+export function setCalendarArchived(id: string, archived: boolean) {
+  const set = new Set(archivedState ?? []);
+  if (archived) set.add(id);
+  else set.delete(id);
+  archivedState = [...set];
+  visState = { ...(visState ?? defaultVis()), [id]: !archived };
+  AsyncStorage.setItem(ARCHIVED_KEY, JSON.stringify(archivedState)).catch(() => {});
+  AsyncStorage.setItem(VIS_KEY, JSON.stringify(visState)).catch(() => {});
+  pushCalendarPrefs();
+  archivedSubs.forEach((fn) => fn());
+  visSubs.forEach((fn) => fn());
+}
+
+export function useArchivedCalendars() {
+  const [archivedIds, setIds] = useState<string[]>(archivedState ?? []);
+
+  useEffect(() => {
+    const sub = () => setIds([...(archivedState ?? [])]);
+    archivedSubs.add(sub);
+    ensureLoaded().then(sub);
+    return () => {
+      archivedSubs.delete(sub);
+    };
+  }, []);
+
+  return { archivedIds, setArchived: setCalendarArchived };
 }
 
 // ── Occasions calendar-level alert prefs ────────────────────────────────────

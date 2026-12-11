@@ -14,6 +14,7 @@ import {
   useCustomCalendars,
   useCalendarColors,
   useDeletedDefaultCalendars,
+  useArchivedCalendars,
   useDefaultCalendarAlerts,
   holidayCalendarSeed,
 } from '../../lib/calendarPrefs';
@@ -84,6 +85,7 @@ export default function AddCalendarScreen() {
   const { calendars, addCalendar, updateCalendar, removeCalendar } = useCustomCalendars();
   const { colors: calColors, setColor: setDefaultColor } = useCalendarColors();
   const { deleteDefault } = useDeletedDefaultCalendars();
+  const { archivedIds, setArchived } = useArchivedCalendars();
   const { mutedIds: defaultMutedIds, setAlertsEnabled: setDefaultAlerts } = useDefaultCalendarAlerts();
   const defaultDef = calendarId && DELETABLE_DEFAULT_IDS.includes(calendarId)
     ? CALENDARS.find((c) => c.id === calendarId)
@@ -764,6 +766,25 @@ export default function AddCalendarScreen() {
         </>
       ) : null}
 
+      {/* Archive is the user's own filing choice (not the calendar's), so it is
+          offered on every existing calendar — shared-with-me included — and
+          applies at once, like the Calendars view's swipe; it doesn't touch
+          the form's unsaved edits. */}
+      {calendarId && (existing || isDefault) ? (
+        <View style={[fs.footer, styles.archiveFooter]}>
+          <Button
+            title={archivedIds.includes(calendarId) ? 'Unarchive Calendar' : 'Archive Calendar'}
+            variant="ghost"
+            onPress={() => setArchived(calendarId, !archivedIds.includes(calendarId))}
+          />
+          <Text style={styles.archiveHint}>
+            {archivedIds.includes(calendarId)
+              ? 'Moves it back to its section and shows it on your calendar.'
+              : 'Files it under Archived in Calendars and hides it on your calendar. Nothing is deleted.'}
+          </Text>
+        </View>
+      ) : null}
+
       {calendarId && (existing || isDefault) && !readOnly ? (
         <View style={fs.footer}>
           <Button
@@ -779,6 +800,8 @@ export default function AddCalendarScreen() {
 }
 
 const styles = StyleSheet.create({
+  archiveFooter: { marginBottom: 0 },
+  archiveHint: { fontSize: 13, color: colors.textMuted, marginTop: spacing.sm, paddingHorizontal: 2 },
   readOnlyNote: { fontSize: 13, color: colors.textMuted, marginBottom: spacing.md },
   emptyText: { fontSize: 14, color: colors.textMuted, paddingVertical: 10, paddingHorizontal: 14 },
   memberRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 12, paddingHorizontal: 14, gap: spacing.sm },

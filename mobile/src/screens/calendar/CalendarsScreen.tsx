@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, ScrollView, StyleSheet, TouchableOpacity, Platform } from 'react-native';
 import { Text } from '../../components/Text';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,7 +11,10 @@ import {
   useCalendarVisibility,
   useCalendarColors,
   refreshCustomCalendars,
+  setCalendarArchived,
 } from '../../lib/calendarPrefs';
+import { SwipeableRow } from '../../components/ui';
+import type { CalendarGroupItem } from '../../hooks/useCalendarGroups';
 import WildrootShareCard from '../../components/WildrootShareCard';
 import { useCalendarGroups } from '../../hooks/useCalendarGroups';
 import { ADDON_CALENDAR_IDS, useOwnedAddons } from '../../lib/addons';
@@ -62,7 +65,10 @@ export default function CalendarsScreen() {
   // sort by who can see them alongside subscriptions and hand-made calendars.
   // Locked add-on calendars leave the HOUSEHOLD group and are named on the
   // storefront row below it instead.
-  const { groups } = useCalendarGroups();
+  const { groups, archived } = useCalendarGroups();
+  // The ARCHIVED section starts collapsed — the point of archiving is to get
+  // calendars out of the way — and its header row expands it in place.
+  const [archiveOpen, setArchiveOpen] = useState(false);
 
   // Locked add-ons in the store's canonical order (matches the AddOns screen).
   const lockedAddons = ADDON_CALENDAR_IDS.filter((id) => !isUnlocked(id))
@@ -114,6 +120,28 @@ export default function CalendarsScreen() {
   // Every row carries the edit (info) button — the one consistent path to a
   // calendar's color/alerts/delete. Feature-backed calendars additionally get
   // the Open pill to their home screen, so neither destination is buried.
+  // Every row swipes left to Archive (or Unarchive, inside ARCHIVED) — the
+  // Mail-style filing action. Not destructive and undone by the opposite
+  // swipe, so it commits without a confirm.
+  const withArchiveSwipe = (id: string, name: string, isArchived: boolean, row: React.ReactNode) => (
+    <SwipeableRow
+      key={id}
+      onDelete={() => setCalendarArchived(id, !isArchived)}
+      label={isArchived ? 'Unarchive' : 'Archive'}
+      icon={isArchived ? 'arrow-undo-outline' : 'archive-outline'}
+      color={colors.textMuted}
+      actionStyle={styles.swipeAction}
+      accessibilityLabel={`${isArchived ? 'Unarchive' : 'Archive'} ${name}`}
+    >
+      {row}
+    </SwipeableRow>
+  );
+
+  const renderItem = (item: CalendarGroupItem, isArchived = false) =>
+    item.kind === 'default'
+      ? withArchiveSwipe(item.id, item.cal.name, isArchived, renderDefault(item.cal))
+      : withArchiveSwipe(item.id, item.cal.name, isArchived, renderCustom(item.cal));
+
   const renderDefault = (cal: CalendarDef) => {
     const on = visibility[cal.id] !== false;
     const link = LINK_TARGETS[cal.id];
@@ -201,9 +229,7 @@ export default function CalendarsScreen() {
             <Text style={styles.groupLabel}>{group.label}</Text>
             {/* Built-in and custom rows are one sequence in the order the user
                 arranged, so a custom calendar sits wherever they put it. */}
-            {group.items.map((item) =>
-              item.kind === 'default' ? renderDefault(item.cal) : renderCustom(item.cal)
-            )}
+            {group.items.map((item) => renderItem(item))}
 
             {/* The permanent Add-ons entry: the group's closing row, where
                 locked calendars would otherwise sit. Full saturation —
@@ -232,6 +258,33 @@ export default function CalendarsScreen() {
             ) : null}
           </View>
         ))}
+
+      {/* ARCHIVED: calendars the user filed away, collapsed by default and
+          hidden on the calendar (setCalendarArchived turned them off). Rows
+          keep the normal toggle, so an archived calendar can still be peeked
+          at without unarchiving it. */}
+      {archived.length > 0 ? (
+        <View style={styles.group}>
+          <TouchableOpacity
+            style={styles.archiveHeader}
+            activeOpacity={0.7}
+            onPress={() => setArchiveOpen((o) => !o)}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: archiveOpen }}
+            accessibilityLabel={`Archived calendars, ${archived.length}`}
+          >
+            <Text style={[styles.groupLabel, styles.archiveLabel]}>
+              ARCHIVED · {archived.length}
+            </Text>
+            <Ionicons
+              name={archiveOpen ? 'chevron-down' : 'chevron-forward'}
+              size={14}
+              color={colors.textMuted}
+            />
+          </TouchableOpacity>
+          {archiveOpen ? archived.map((item) => renderItem(item, true)) : null}
+        </View>
+      ) : null}
 
       <View style={styles.manageCard}>
         <TouchableOpacity
@@ -267,6 +320,9 @@ const styles = StyleSheet.create({
   content: { padding: spacing.md, paddingBottom: spacing.xl },
   group: { marginBottom: spacing.lg },
   groupLabel: { fontSize: 11, fontWeight: '700', color: colors.textMuted, letterSpacing: 1, marginBottom: spacing.sm },
+  archiveHeader: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
+  archiveLabel: { marginBottom: 0 },
+  swipeAction: { borderRadius: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   toggleArea: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: 8 },
   circleOff: { opacity: 0.35 },
