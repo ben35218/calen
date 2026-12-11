@@ -34,7 +34,9 @@ import {
   hexColor,
   isWildrootUrl,
   newEventPrefill,
+  openEventRoute,
   parseNewEventLink,
+  parseOpenEventLink,
   refreshWildrootToday,
   getWildrootShare,
   offerWildrootLink,
@@ -54,6 +56,7 @@ import { ymd } from '../calendar';
 import { Alert } from 'react-native';
 
 const enc = encodeURIComponent;
+const ID = '6759a1b2c3d4e5f6a7b8c9d0';
 const local = (s: string) => new Date(s).toISOString();
 
 describe('parseNewEventLink', () => {
@@ -155,8 +158,94 @@ describe('pending link', () => {
     expect(captureWildrootLink('https://example.com')).toBe(false);
     expect(takePendingWildrootLink()).toBeNull();
     expect(captureWildrootLink('householdcalendar://new-event?title=Hike')).toBe(true);
-    expect(takePendingWildrootLink()).toEqual({ title: 'Hike', slug: null });
+    expect(takePendingWildrootLink()).toEqual({ kind: 'new-event', link: { title: 'Hike', slug: null } });
     expect(takePendingWildrootLink()).toBeNull();
+  });
+
+  it('holds an event link too, and the latest link wins', () => {
+    expect(captureWildrootLink('householdcalendar://event?id=bad%20id')).toBe(false);
+    expect(takePendingWildrootLink()).toBeNull();
+    expect(captureWildrootLink('householdcalendar://new-event?title=Hike')).toBe(true);
+    expect(captureWildrootLink(`householdcalendar://event?id=${ID}&date=2026-12-12&source=wildroot`)).toBe(true);
+    expect(takePendingWildrootLink()).toEqual({
+      kind: 'event',
+      link: { id: ID, date: '2026-12-12', source: 'wildroot' },
+    });
+    expect(takePendingWildrootLink()).toBeNull();
+  });
+});
+
+describe('parseOpenEventLink', () => {
+  it('parses the Wildroot event-card link', () => {
+    expect(parseOpenEventLink(`householdcalendar://event?id=${ID}&date=2026-12-12&source=wildroot`)).toEqual({
+      id: ID,
+      date: '2026-12-12',
+      source: 'wildroot',
+    });
+    expect(parseOpenEventLink(`HouseholdCalendar:///event/?id=${ID}#x`)).toEqual({ id: ID });
+  });
+
+  it('rejects other hosts, and a missing, blank or unsafe id', () => {
+    expect(parseOpenEventLink(null)).toBeNull();
+    expect(parseOpenEventLink(`householdcalendar://events?id=${ID}`)).toBeNull();
+    expect(parseOpenEventLink(`householdcalendar://new-event?id=${ID}`)).toBeNull();
+    expect(parseOpenEventLink(`wildroot://event?id=${ID}`)).toBeNull();
+    expect(parseOpenEventLink('householdcalendar://event?date=2026-12-12')).toBeNull();
+    expect(parseOpenEventLink('householdcalendar://event?id=%20%20')).toBeNull();
+    expect(parseOpenEventLink(`householdcalendar://event?id=${enc('../records')}`)).toBeNull();
+    expect(parseOpenEventLink(`householdcalendar://event?id=${enc('a"b')}`)).toBeNull();
+    expect(parseOpenEventLink(`householdcalendar://event?id=${'a'.repeat(129)}`)).toBeNull();
+    expect(parseOpenEventLink('householdcalendar://event?id=%E0%A4%A')).toBeNull();
+  });
+
+  it('drops an impossible date instead of guessing', () => {
+    for (const d of ['2026-02-30', '2026-13-01', '26-12-12', 'tomorrow', '']) {
+      expect(parseOpenEventLink(`householdcalendar://event?id=${ID}&date=${d}`)).toEqual({ id: ID });
+    }
+  });
+
+  it("strips a file id's @date suffix, using it as the day only when date is absent", () => {
+    expect(parseOpenEventLink(`householdcalendar://event?id=${ID}${enc('@2026-12-14')}`)).toEqual({
+      id: ID,
+      date: '2026-12-14',
+    });
+    expect(parseOpenEventLink(`householdcalendar://event?id=${ID}@2026-12-14&date=2026-12-15`)).toEqual({
+      id: ID,
+      date: '2026-12-15',
+    });
+    expect(parseOpenEventLink(`householdcalendar://event?id=${ID}@2026-02-30`)).toEqual({ id: ID });
+    expect(parseOpenEventLink('householdcalendar://event?id=@2026-12-14')).toBeNull();
+  });
+});
+
+describe('openEventRoute', () => {
+  it('opens EventDetail on the link day when the event is found', async () => {
+    const getEvent = jest.fn(async () => ({ data: { _id: ID } }));
+    await expect(openEventRoute({ id: ID, date: '2026-12-12' }, getEvent)).resolves.toEqual({
+      name: 'EventDetail',
+      params: { eventId: ID, date: '2026-12-12' },
+    });
+    expect(getEvent).toHaveBeenCalledWith(ID);
+    await expect(openEventRoute({ id: ID }, getEvent)).resolves.toEqual({
+      name: 'EventDetail',
+      params: { eventId: ID },
+    });
+  });
+
+  it('falls back to the day view (or the calendar) when the event is missing, never throwing', async () => {
+    const missing = jest.fn(async () => {
+      throw new Error('Not found');
+    });
+    await expect(openEventRoute({ id: ID, date: '2026-12-12' }, missing)).resolves.toEqual({
+      name: 'CalendarDay',
+      params: { date: '2026-12-12' },
+    });
+    await expect(openEventRoute({ id: ID }, missing)).resolves.toEqual({ name: 'CalendarHome', params: undefined });
+    const empty = jest.fn(async () => ({ data: null }));
+    await expect(openEventRoute({ id: ID, date: '2026-12-12' }, empty)).resolves.toEqual({
+      name: 'CalendarDay',
+      params: { date: '2026-12-12' },
+    });
   });
 });
 

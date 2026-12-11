@@ -7,6 +7,11 @@
 //   New Event form prefilled (parseNewEventLink + newEventPrefill). The person
 //   reviews it and taps Save; nothing saves on its own.
 //
+//   Wildroot → Calen: a `householdcalendar://event?id=…&date=…` link (a tap on
+//   one of the Today page's event cards) opens that event's detail view on
+//   that day (parseOpenEventLink + openEventRoute), or the calendar on that day
+//   when the event is gone.
+//
 //   Calen → Wildroot: while one or more calendars are linked ("Show in
 //   Wildroot" on each calendar's Edit Calendar screen), Calen writes the
 //   events of 30 days back through 90 days ahead from those calendars (plus
@@ -146,6 +151,69 @@ export function parseNewEventLink(raw: string | null | undefined): WildrootNewEv
   return out;
 }
 
+// An event id as Calen writes it in wildroot-today.json (a client-minted
+// ObjectId; any record id is plain URL-safe characters).
+const EVENT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+export interface WildrootOpenEvent {
+  id: string; // the event's _id (a recurring occurrence's series id)
+  date?: string; // YYYY-MM-DD: the occurrence / the day Wildroot showed it on
+  source?: string;
+}
+
+// `householdcalendar://event?id=<event id>&date=YYYY-MM-DD&source=wildroot` →
+// the event to open, or null when the link isn't an event link or its id is
+// missing or unsafe. A file id that still carries its `@YYYY-MM-DD` occurrence
+// suffix is accepted too: the suffix is stripped, and it supplies the day when
+// `date` doesn't. An invalid `date` is dropped, never guessed at.
+export function parseOpenEventLink(raw: string | null | undefined): WildrootOpenEvent | null {
+  if (!raw) return null;
+  const m = /^householdcalendar:\/\/\/?event\/?(?:\?([^#]*))?(?:#.*)?$/i.exec(raw.trim());
+  if (!m) return null;
+  const p = parseQuery(m[1] ?? '');
+  let id = p.id?.trim() ?? '';
+  let suffixDate: string | undefined;
+  const at = /^(.*)@(\d{4}-\d{2}-\d{2})$/.exec(id);
+  if (at) {
+    id = at[1];
+    suffixDate = validDate(at[2]);
+  }
+  if (!EVENT_ID_RE.test(id)) return null;
+  const out: WildrootOpenEvent = { id };
+  const date = validDate(p.date) ?? suffixDate;
+  if (date) out.date = date;
+  const source = clean(p.source, 50);
+  if (source) out.source = source;
+  return out;
+}
+
+// Where an event link lands. The event is looked up first (the replica, then
+// one sync): found → its detail view on the link's day; not found (deleted,
+// another account's, or the lookup failed) → the calendar's day view on that
+// day, or the calendar itself when the link has no day. Never throws.
+export type WildrootEventRoute =
+  | { name: 'EventDetail'; params: { eventId: string; date?: string } }
+  | { name: 'CalendarDay'; params: { date: string } }
+  | { name: 'CalendarHome'; params: undefined };
+
+export async function openEventRoute(
+  link: WildrootOpenEvent,
+  getEvent: (id: string) => Promise<{ data: unknown }>,
+): Promise<WildrootEventRoute> {
+  let found = false;
+  try {
+    const { data } = await getEvent(link.id);
+    found = !!data;
+  } catch {
+    found = false;
+  }
+  if (found) {
+    return { name: 'EventDetail', params: link.date ? { eventId: link.id, date: link.date } : { eventId: link.id } };
+  }
+  if (link.date) return { name: 'CalendarDay', params: { date: link.date } };
+  return { name: 'CalendarHome', params: undefined };
+}
+
 function plusHour(hhmm: string): string {
   const [h, m] = hhmm.split(':').map(Number);
   const total = Math.min(h * 60 + m + 60, 23 * 60 + 59);
@@ -171,24 +239,37 @@ export function newEventPrefill(link: WildrootNewEvent, calendarId?: string | nu
 
 // ── Pending link (held until signed in + unlocked) ──────────────────────────
 // In memory only: a link that arrives before sign-in or unlock waits here and
-// is opened by useWildrootLinks once the app can show the form.
+// is opened by useWildrootLinks once the app can show it. One slot: the
+// latest link wins.
 
-let pendingLink: WildrootNewEvent | null = null;
+export type PendingWildrootLink =
+  | { kind: 'new-event'; link: WildrootNewEvent }
+  | { kind: 'event'; link: WildrootOpenEvent };
+
+let pendingLink: PendingWildrootLink | null = null;
 const pendingSubs = new Set<() => void>();
 
+export function parseWildrootLink(raw: string | null | undefined): PendingWildrootLink | null {
+  const newEvent = parseNewEventLink(raw);
+  if (newEvent) return { kind: 'new-event', link: newEvent };
+  const open = parseOpenEventLink(raw);
+  if (open) return { kind: 'event', link: open };
+  return null;
+}
+
 export function captureWildrootLink(raw: string | null | undefined): boolean {
-  const link = parseNewEventLink(raw);
+  const link = parseWildrootLink(raw);
   if (!link) return false;
   pendingLink = link;
   pendingSubs.forEach((fn) => fn());
   return true;
 }
 
-export function peekPendingWildrootLink(): WildrootNewEvent | null {
+export function peekPendingWildrootLink(): PendingWildrootLink | null {
   return pendingLink;
 }
 
-export function takePendingWildrootLink(): WildrootNewEvent | null {
+export function takePendingWildrootLink(): PendingWildrootLink | null {
   const link = pendingLink;
   pendingLink = null;
   return link;
