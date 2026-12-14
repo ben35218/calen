@@ -3,6 +3,7 @@ import { View, StyleSheet, ScrollView } from 'react-native';
 import { Text } from '../../../components/Text';
 import { colors } from '../../../theme';
 import { TodayHandle } from '../todayHandle';
+import { GridScrollLock } from './gridScrollLock';
 import DayColumn from './DayColumn';
 import NowIndicator from './NowIndicator';
 import WeatherRail from './WeatherRail';
@@ -30,6 +31,7 @@ const TimelineGrid = forwardRef<
   const [width, setWidth] = useState(0);
   const [viewportH, setViewportH] = useState(0);
   const autoScrolled = useRef(false);
+  const [scrollLocked, setScrollLocked] = useState(false);
 
   useImperativeHandle(ref, () => ({
     scrollToToday: (animated = true) => {
@@ -55,7 +57,9 @@ const TimelineGrid = forwardRef<
       style={styles.scroll}
       onLayout={(e) => setViewportH(e.nativeEvent.layout.height)}
       showsVerticalScrollIndicator={false}
+      scrollEnabled={!scrollLocked}
     >
+      <GridScrollLock.Provider value={setScrollLocked}>
       <View
         style={{ height: TOP_PAD + DAY_MIN * PX_PER_MIN + BOTTOM_PAD }}
         onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
@@ -83,6 +87,7 @@ const TimelineGrid = forwardRef<
           <NowIndicator colLeft={GUTTER + todayCol * colW} colWidth={colW} topPad={TOP_PAD} />
         ) : null}
       </View>
+      </GridScrollLock.Provider>
     </ScrollView>
   );
 });

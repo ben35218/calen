@@ -36,10 +36,15 @@ const TimelineView = forwardRef<
   TodayHandle,
   {
     anchor: string;
-    dayCount: 1 | 2;
+    // 1 / 2 on the phone (Single / Multi Day); 7 is the desktop Week view,
+    // anchored on the week's first day.
+    dayCount: 1 | 2 | 7;
     onChangeAnchor: (date: string) => void;
+    // The desktop shell has its own toolbar + sidebar mini-month, so it drops
+    // the week strip and the single-day title row.
+    desktop?: boolean;
   }
->(function TimelineView({ anchor, dayCount, onChangeAnchor }, ref) {
+>(function TimelineView({ anchor, dayCount, onChangeAnchor, desktop = false }, ref) {
   const { visibility } = useCalendarVisibility();
   const { calendars: holidayCals } = useHolidayCalendars();
   const { colors: calColors } = useCalendarColors();
@@ -51,7 +56,7 @@ const TimelineView = forwardRef<
   }));
 
   const dates = useMemo(
-    () => (dayCount === 2 ? [anchor, addDays(anchor, 1)] : [anchor]),
+    () => Array.from({ length: dayCount }, (_, i) => addDays(anchor, i)),
     [anchor, dayCount]
   );
   const todayStr = ymd(new Date());
@@ -140,9 +145,9 @@ const TimelineView = forwardRef<
 
   return (
     <View style={styles.view}>
-      <WeekStrip anchor={anchor} dayCount={dayCount} onSelectDate={onChangeAnchor} />
+      {desktop ? null : <WeekStrip anchor={anchor} dayCount={dayCount === 7 ? 2 : dayCount} onSelectDate={onChangeAnchor} />}
       <Animated.View style={[styles.pane, { transform: [{ translateX: tx }] }]} {...swipe}>
-        {dayCount === 1 ? (
+        {dayCount === 1 && !desktop ? (
           <View style={styles.titleRow}>
             <Text style={[styles.title, anchor === todayStr && styles.titleToday]}>{singleDayTitle(anchor)}</Text>
           </View>
@@ -151,7 +156,7 @@ const TimelineView = forwardRef<
             <View style={{ width: GUTTER }} />
             {dates.map((d) => (
               <Text key={d} style={[styles.colHead, d === todayStr && styles.titleToday]}>
-                {colHeaderLabel(d)}
+                {desktop && dayCount === 1 ? singleDayTitle(d) : colHeaderLabel(d)}
               </Text>
             ))}
           </View>
