@@ -7,6 +7,8 @@
 // links it, the module isn't present — so it is required lazily and every call
 // no-ops gracefully (same pattern as lib/sqliteReplica.ts).
 
+import { runsOnMac } from './runsOnMac';
+
 let mod: typeof import('expo-screen-capture') | null | undefined;
 
 function screenCapture() {
@@ -24,7 +26,8 @@ export async function applyScreenSecurity(enabled: boolean): Promise<void> {
   const sc = screenCapture();
   if (!sc) return;
   try {
-    if (enabled) await sc.preventScreenCaptureAsync();
+    // On a Mac the capture block paints the whole window black.
+    if (enabled && !runsOnMac()) await sc.preventScreenCaptureAsync();
     else await sc.allowScreenCaptureAsync();
   } catch { /* unsupported platform/simulator */ }
 }
