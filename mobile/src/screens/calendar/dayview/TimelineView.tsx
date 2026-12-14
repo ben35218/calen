@@ -1,5 +1,5 @@
 import React, { forwardRef, useCallback, useImperativeHandle, useMemo, useRef } from 'react';
-import { View, StyleSheet, Animated, Dimensions } from 'react-native';
+import { View, StyleSheet, Animated, useWindowDimensions } from 'react-native';
 import { Text } from '../../../components/Text';
 import { useQuery } from '@tanstack/react-query';
 import { loadCalendarData } from '../../../lib/calendarData';
@@ -15,8 +15,6 @@ import WeekStrip from './WeekStrip';
 import AllDayRow from './AllDayRow';
 import TimelineGrid from './TimelineGrid';
 import { DayLayout, GUTTER, RailMark, addDays, colHeaderLabel, normalizeDay, packLanes, railMarks, singleDayTitle } from './dayViewLayout';
-
-const SCREEN_W = Dimensions.get('window').width;
 
 // Fetch a tight window around the anchor so the aggregate is cheap (carried
 // over from the old day screen).
@@ -117,12 +115,14 @@ const TimelineView = forwardRef<
   // Directional slide between day windows, ported from the old day screen:
   // slide out in the swipe direction, swap the anchor, slide back in.
   const tx = useRef(new Animated.Value(0)).current;
+  // Live width: on a Mac (or iPad) the window resizes under the screen.
+  const { width: screenW } = useWindowDimensions();
   const animating = useRef(false);
   const shiftDays = useCallback(
     (delta: number) => {
       if (animating.current) return;
       animating.current = true;
-      const out = delta > 0 ? -SCREEN_W : SCREEN_W;
+      const out = delta > 0 ? -screenW : screenW;
       Animated.timing(tx, { toValue: out, duration: 160, useNativeDriver: true }).start(() => {
         onChangeAnchor(addDays(anchor, delta));
         tx.setValue(-out);
@@ -131,7 +131,7 @@ const TimelineView = forwardRef<
         });
       });
     },
-    [tx, anchor, onChangeAnchor]
+    [tx, anchor, onChangeAnchor, screenW]
   );
   const swipe = useHorizontalSwipe({
     onSwipeLeft: () => shiftDays(dayCount),

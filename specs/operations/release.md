@@ -1,7 +1,7 @@
 ---
 title: Release & build
 status: current
-last-verified: (working tree, 2026-11-13); `NSMotionUsageDescription` is required (expo-location links CoreMotion; its absence silently failed builds 43–46 with ITMS-90683). Previously (2026-10-27); production keeps `AI_CALLS_ENABLED` unset (assistant calls off). Previously e42da28+ (2026-09-29); embedded targets (the widget) now inherit the app's device family via `plugins/withTargetDeviceFamily.js` — a mismatched extension is a silent App Store processing rejection (2026-09-29); the store build is **iPhone-only** (`supportsTablet: false`) and iOS usage strings are pinned by an `expo-location` plugin entry — no "Always" location or motion prompts ship, and the when-in-use prompt names all three uses (2026-09-29); ddaa21b+ (2026-08-10); the manual pre-release pass moved out of a markdown checklist and into the admin portal — a Release record per build, per-device test runs, and a **sign-off gate that refuses while a blocker case is unexecuted or failing**; `docs/PRE-RELEASE-TEST-PLAN.md` stays the authoring source and is imported (mechanics in [features/release-qa.md](../features/release-qa.md)) (2026-08-10); d96d6b3 (2026-07-27); added a "remove development-only surfaces" pre-launch checklist and cleared its first entry — the Reminders → Delivery diagnostics card + test-notification button were removed, leaving the unrendered run log behind (46cd98a+, 2026-08-04)
+last-verified: e29205c+ (2026-12-14); **iPad enabled (`supportsTablet: true`)** so the app runs in a resizable Mac window — iPhone stays portrait-only, widget follows via withTargetDeviceFamily, next store submission needs iPad screenshots (2026-12-14); previously (working tree, 2026-11-13); `NSMotionUsageDescription` is required (expo-location links CoreMotion; its absence silently failed builds 43–46 with ITMS-90683). Previously (2026-10-27); production keeps `AI_CALLS_ENABLED` unset (assistant calls off). Previously e42da28+ (2026-09-29); embedded targets (the widget) now inherit the app's device family via `plugins/withTargetDeviceFamily.js` — a mismatched extension is a silent App Store processing rejection (2026-09-29); the store build is **iPhone-only** (`supportsTablet: false`) and iOS usage strings are pinned by an `expo-location` plugin entry — no "Always" location or motion prompts ship, and the when-in-use prompt names all three uses (2026-09-29); ddaa21b+ (2026-08-10); the manual pre-release pass moved out of a markdown checklist and into the admin portal — a Release record per build, per-device test runs, and a **sign-off gate that refuses while a blocker case is unexecuted or failing**; `docs/PRE-RELEASE-TEST-PLAN.md` stays the authoring source and is imported (mechanics in [features/release-qa.md](../features/release-qa.md)) (2026-08-10); d96d6b3 (2026-07-27); added a "remove development-only surfaces" pre-launch checklist and cleared its first entry — the Reminders → Delivery diagnostics card + test-notification button were removed, leaving the unrendered run log behind (46cd98a+, 2026-08-04)
 code:
   - mobile/RELEASE.md
   - mobile/eas.json
@@ -47,12 +47,19 @@ blockers; this spec is the current-state overview.
 
 ### Store configuration (`mobile/app.json`)
 
-- **iPhone-only.** `ios.supportsTablet` is `false`: the 1.0 listing carries no
-  iPad build, no iPad screenshots are uploaded, and App Review runs the app in
-  iPhone compatibility mode at most. Every layout is designed and tested against
-  the iPhone SE 3 floor; iPad support is a deliberate future decision that needs
-  its own pass (split view, rotation, sheet presentation, month grid at width),
-  not a flag flip. **Every embedded target follows the app's device family**:
+- **iPhone and iPad (and Mac).** `ios.supportsTablet` is `true` (owner's
+  decision 2026-12-14, so Calen runs as a full, resizable app window on an
+  Apple-silicon Mac via TestFlight / "Designed for iPad"). iPhones stay
+  portrait-only (`orientation: "portrait"`); with `requireFullScreen` unset,
+  Expo gives the iPad build all four orientations and `UIRequiresFullScreen`
+  false, which is what lets the Mac window resize. Layouts are still designed
+  against the iPhone SE 3 floor and stretch to wider windows — a tailored
+  iPad layout (split view, month grid at width) is future work. New layout code
+  reads the live width (`useWindowDimensions`), not a module-level
+  `Dimensions.get`, so a resize re-lays it out (the day timeline's swipe
+  does; the decorative weather sky still sizes once at load). **The next App Store
+  submission needs iPad screenshots** (13" iPad) alongside the iPhone ones.
+  Screen security is skipped on a Mac (auth-identity.md). **Every embedded target follows the app's device family**:
   `plugins/withTargetDeviceFamily.js` (listed BEFORE `@bacons/apple-targets` in `plugins`, because Expo runs a mod's actions in reverse registration order and apple-targets seals its mod last)
   rewrites `TARGETED_DEVICE_FAMILY` on each extension whose bundle id extends
   the app's — today the `CalenWidget` extension — because apple-targets
