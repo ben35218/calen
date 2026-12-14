@@ -39,6 +39,7 @@ jest.mock('@expo/vector-icons', () => {
 });
 
 import DayColumn from '../DayColumn';
+import { DesktopCalendarContext, DesktopCalendarApi } from '../../desktop/DesktopCalendarContext';
 import { LaidBlock, MIN_BLOCK } from '../dayViewLayout';
 
 const laid = (over: Partial<LaidBlock> = {}): LaidBlock => ({
@@ -139,7 +140,7 @@ describe('DayColumn — long-press to create', () => {
     const view = await column();
     // A 2:22 PM press (1 px/min) lands in the 2:15 slot.
     await act(async () => {
-      fireEvent(view.root!, 'longPress', { nativeEvent: { locationY: 14 * 60 + 22 } });
+      fireEvent(view.getByTestId('day-column-canvas'), 'longPress', { nativeEvent: { locationY: 14 * 60 + 22 } });
     });
     // The ghost is there immediately — placement feedback before the push.
     view.getByText('New Event');
@@ -158,7 +159,7 @@ describe('DayColumn — long-press to create', () => {
     jest.useFakeTimers();
     const view = await column();
     await act(async () => {
-      fireEvent(view.root!, 'longPress', { nativeEvent: { locationY: 14 * 60 } });
+      fireEvent(view.getByTestId('day-column-canvas'), 'longPress', { nativeEvent: { locationY: 14 * 60 } });
       jest.advanceTimersByTime(300);
     });
     view.getByText('New Event');
@@ -183,5 +184,39 @@ describe('DayColumn — long-press to create', () => {
     fireEvent(view.getByText('EarlyON Alfred'), 'longPress');
     expect(mockNavigate).toHaveBeenCalledWith('EventForm', { eventId: 'e1', date: '2026-08-12' });
     expect(view.queryByText('New Event')).toBeNull();
+  });
+});
+
+describe('DayColumn — inside the desktop shell', () => {
+  const desk = (): DesktopCalendarApi => ({
+    selectEvent: jest.fn(),
+    selectedEventId: null,
+    createEvent: jest.fn(),
+    menuAction: jest.fn(),
+    openDay: jest.fn(),
+    dragToCreate: false,
+  });
+
+  it('a click selects the event into the inspector instead of pushing a page', async () => {
+    const api = desk();
+    const view = await render(
+      <DesktopCalendarContext.Provider value={api}>
+        <DayColumn date="2026-08-12" blocks={[laid()]} width={200} />
+      </DesktopCalendarContext.Provider>
+    );
+    fireEvent.press(view.getByText('EarlyON Alfred'));
+    expect(api.selectEvent).toHaveBeenCalledWith('e1', '2026-08-12');
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('a hold no longer jumps to the form (the right-click menu offers Edit)', async () => {
+    const api = desk();
+    const view = await render(
+      <DesktopCalendarContext.Provider value={api}>
+        <DayColumn date="2026-08-12" blocks={[laid()]} width={200} />
+      </DesktopCalendarContext.Provider>
+    );
+    fireEvent(view.getByText('EarlyON Alfred'), 'longPress', { nativeEvent: { locationY: 0 } });
+    expect(mockNavigate).not.toHaveBeenCalledWith('EventForm', { eventId: 'e1', date: '2026-08-12' });
   });
 });

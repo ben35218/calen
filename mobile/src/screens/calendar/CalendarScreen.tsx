@@ -37,6 +37,8 @@ import AnchoredMenu, { AnchoredMenuItem } from '../../components/AnchoredMenu';
 import { useAiEnabled } from '../../lib/privacyPrefs';
 import { useCallEventStatus } from '../../lib/callStatus';
 import { useE2eeLocked } from '../../hooks/useE2eeLocked';
+import { useDesktopLayout } from '../../lib/desktopLayout';
+import DesktopCalendarScreen from './desktop/DesktopCalendarScreen';
 import { TodayHandle } from './todayHandle';
 import CalendarListView from './CalendarListView';
 import {
@@ -1086,7 +1088,15 @@ const DENSITY_META: { key: MonthDensity; label: string; icon: string; dividerBef
 // always-black layers under shared floating chrome. The view switcher is a mode
 // toggle, not navigation: both layers stay mounted (List lazily, after first
 // use) and crossfade in place with a slight zoom, so the chrome never moves.
+// CalendarHome: the desktop shell (sidebar + Day/Week/Month/Year) on a Mac or
+// a wide iPad window, the phone month canvas everywhere else. Switching is
+// live — resizing a Mac window across the breakpoint swaps layouts.
 export default function CalendarScreen() {
+  const desktop = useDesktopLayout();
+  return desktop ? <DesktopCalendarScreen /> : <PhoneCalendarScreen />;
+}
+
+function PhoneCalendarScreen() {
   const navigation = useNavigation<Nav>();
   // When the assistant pushed this calendar on top of itself (a nav chip), the
   // Calen FAB's slot shows a "‹ Calen" return pill instead — the chat is one

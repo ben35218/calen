@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { View, StyleSheet, TouchableOpacity, Pressable, Animated } from 'react-native';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { View, StyleSheet, TouchableOpacity, Pressable, Animated, PanResponder } from 'react-native';
 // Every label here sits inside an event block whose height comes from the
 // event's duration, not its text — so all of it takes the tight cap.
 import { FixedText } from '../../../components/Text';
@@ -10,6 +10,10 @@ import { colors, radius } from '../../../theme';
 import { LONG_PRESS_MS } from '../../../lib/calendar';
 import { tintedChip, withAlpha } from '../../../lib/color';
 import { DayNav } from './dayNav';
+import { useDesktopCalendar } from '../desktop/DesktopCalendarContext';
+import { ContextMenu } from '../../../../modules/calen-desktop';
+import { GridScrollLock } from './gridScrollLock';
+import { dragRange, eventMenuItems } from '../desktop/desktopCalendar';
 import {
   LaidBlock, DAY_MIN, PX_PER_MIN, timeRangeLabel, blockDetail, blockTitleLines,
   travelBandLabel, travelAccessibilityLabel, longPressDraft, snapSlot,
@@ -50,6 +54,10 @@ const DayColumn = React.memo(function DayColumn({
   width: number;
 }) {
   const navigation = useNavigation<DayNav>();
+  // Inside the desktop shell a click selects into the inspector, right-click
+  // opens a menu, and (Mac pointer) a drag on empty grid drafts an event.
+  const desk = useDesktopCalendar();
+  const lockScroll = useContext(GridScrollLock);
 
   // The long-press ghost: a "New Event" placeholder in the pressed slot,
   // springing in with the haptic so the draft's landing spot is visible
@@ -82,13 +90,83 @@ const DayColumn = React.memo(function DayColumn({
     }, GHOST_HOLD_MS);
   };
 
+  // ── Desktop click-and-drag to create (Mac pointer only) ──
+  // The touch's column-relative position comes from the column's window
+  // position (measured at touch-down), so it is right even when the touch
+  // lands on a child. A drag that starts on an existing block never drafts.
+  const colRef = useRef<View>(null);
+  const colTop = useRef(0);
+  const dragOn = !!desk?.dragToCreate;
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  const widthRef = useRef(width);
+  widthRef.current = width;
+  const onBlockAt = (x: number, y: number) =>
+    blocksRef.current.some((b) => {
+      const left = b.leftFrac * widthRef.current;
+      return y >= b.top && y <= b.top + b.height && x >= left && x <= left + b.widthFrac * widthRef.current;
+    });
+  const startedOnEmpty = useRef(false);
+  const deskRef = useRef(desk);
+  deskRef.current = desk;
+  const drag = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_e, g) =>
+          startedOnEmpty.current && Math.abs(g.dy) > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+        onPanResponderGrant: (_e, g) => {
+          ghostAnim.setValue(1);
+          setGhost(dragRange(g.y0 - colTop.current, g.moveY - colTop.current));
+        },
+        onPanResponderMove: (_e, g) => {
+          setGhost(dragRange(g.y0 - colTop.current, g.moveY - colTop.current));
+        },
+        onPanResponderRelease: (_e, g) => {
+          const r = dragRange(g.y0 - colTop.current, g.moveY - colTop.current);
+          lockScroll(false);
+          startedOnEmpty.current = false;
+          deskRef.current?.createEvent(date, r.startMin, r.endMin);
+          setTimeout(() => setGhost(null), 400);
+        },
+        onPanResponderTerminate: () => {
+          lockScroll(false);
+          startedOnEmpty.current = false;
+          setGhost(null);
+        },
+        onPanResponderTerminationRequest: () => false,
+      }),
+    [date, ghostAnim, lockScroll]
+  );
+  const dragHandlers = dragOn
+    ? {
+        ...drag.panHandlers,
+        onTouchStart: (e: { nativeEvent: { pageX: number; pageY: number } }) => {
+          const { pageX, pageY } = e.nativeEvent;
+          colRef.current?.measureInWindow((x, y) => {
+            colTop.current = y;
+            startedOnEmpty.current = !onBlockAt(pageX - x, pageY - y);
+            if (startedOnEmpty.current) lockScroll(true);
+          });
+        },
+        onTouchEnd: () => {
+          startedOnEmpty.current = false;
+          lockScroll(false);
+        },
+        onTouchCancel: () => lockScroll(false),
+      }
+    : null;
+
   return (
     // Long-pressing empty grid space starts a new event at that spot (the
     // month grid's long-press-a-day, with the time filled in): the press's
     // 15-minute slot becomes a one-hour timed draft in the event form. Event
     // blocks sit on top and claim their own touches, so only the empty canvas
     // triggers it; a scroll or swipe cancels the press like any touchable.
+    // The drag handlers live on a wrapping View: Pressable's own responder
+    // handlers would override a PanResponder spread onto it.
+    <View ref={colRef} style={{ width, height: DAY_MIN * PX_PER_MIN }} {...dragHandlers}>
     <Pressable
+      testID="day-column-canvas"
       style={{ width, height: DAY_MIN * PX_PER_MIN }}
       accessible={false}
       onLongPress={(e) => startDraft(e.nativeEvent.locationY)}
@@ -108,18 +186,28 @@ const DayColumn = React.memo(function DayColumn({
           <TouchableOpacity
             key={b.key}
             activeOpacity={0.75}
-            onPress={() => navigation.navigate('EventDetail', { eventId: b.eventId, date })}
+            onPress={() =>
+              desk
+                ? desk.selectEvent(b.eventId, date)
+                : navigation.navigate('EventDetail', { eventId: b.eventId, date })
+            }
             // Tap to read, hold to edit — the month grid's chip gesture. The
             // block claims the hold, so it never falls through to the canvas's
             // new-event draft underneath.
-            onLongPress={() => navigation.navigate('EventForm', { eventId: b.eventId, date })}
+            onLongPress={desk ? undefined : () => navigation.navigate('EventForm', { eventId: b.eventId, date })}
             delayLongPress={LONG_PRESS_MS}
             style={[
               styles.block,
               { top: b.top + 1, height: travelH + bodyHeight, left, width: w },
               b.faded && styles.faded,
+              desk?.selectedEventId === b.eventId && styles.selected,
             ]}
           >
+            <ContextMenu
+              style={styles.menuFill}
+              items={desk ? eventMenuItems : []}
+              onSelect={(id) => desk?.menuAction(id, b.eventId, date)}
+            >
             {travelH ? (
               <View
                 style={[
@@ -173,6 +261,7 @@ const DayColumn = React.memo(function DayColumn({
                 </View>
               ) : null}
             </View>
+            </ContextMenu>
           </TouchableOpacity>
         );
       })}
@@ -208,6 +297,7 @@ const DayColumn = React.memo(function DayColumn({
         </Animated.View>
       ) : null}
     </Pressable>
+    </View>
   );
 });
 
@@ -220,6 +310,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   faded: { opacity: 0.5 },
+  selected: { borderWidth: 2, borderColor: colors.primary },
+  menuFill: { flex: 1 },
   // The lead-in: a fainter wash and a faded left bar where the event's is the
   // full-strength calendar color — the same color, not yet the event.
   travelBand: {

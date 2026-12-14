@@ -8,6 +8,7 @@ import { LONG_PRESS_MS } from '../../../lib/calendar';
 import { mdiName } from '../../../lib/recurrence';
 import { DayNav, editAllDayItem, openAllDayItem } from './dayNav';
 import { AllDayItem, GUTTER } from './dayViewLayout';
+import { useDesktopCalendar } from '../desktop/DesktopCalendarContext';
 
 const COLLAPSED_MAX = 3;
 
@@ -17,6 +18,8 @@ const COLLAPSED_MAX = 3;
 // empty, like Apple.
 export default function AllDayRow({ days }: { days: { date: string; items: AllDayItem[] }[] }) {
   const navigation = useNavigation<DayNav>();
+  // Desktop shell: an event chip opens the inspector instead of a pushed page.
+  const desk = useDesktopCalendar();
   const [expanded, setExpanded] = useState(false);
 
   if (days.every((d) => !d.items.length)) return null;
@@ -33,7 +36,11 @@ export default function AllDayRow({ days }: { days: { date: string; items: AllDa
               <TouchableOpacity
                 key={item.key}
                 activeOpacity={0.75}
-                onPress={() => openAllDayItem(navigation, item, d.date)}
+                onPress={() =>
+                  desk && item.kind === 'event' && item.id
+                    ? desk.selectEvent(item.id, d.date)
+                    : openAllDayItem(navigation, item, d.date)
+                }
                 // Tap to read, hold to edit — the month grid's chip gesture.
                 onLongPress={() => editAllDayItem(navigation, item, d.date)}
                 delayLongPress={LONG_PRESS_MS}
