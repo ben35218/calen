@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AppState, AppStateStatus, Image, StyleSheet, View } from 'react-native';
 import { usePrivacyPrefs } from '../lib/privacyPrefs';
 import { applyScreenSecurity } from '../lib/screenSecurity';
+import { runsOnMac } from '../lib/runsOnMac';
 import { colors } from '../theme';
 
 // Signal-parity A3: while the "Screen security" pref is on,
@@ -19,7 +20,9 @@ export default function PrivacyShield() {
   }, [prefs.screenSecurity]);
 
   useEffect(() => {
-    if (!prefs.screenSecurity) { setCovered(false); return; }
+    // A Mac window loses focus all the time and has no app-switcher
+    // snapshot, so the cover stays off there.
+    if (!prefs.screenSecurity || runsOnMac()) { setCovered(false); return; }
     const sub = AppState.addEventListener('change', (s: AppStateStatus) => {
       setCovered(s !== 'active');
     });
