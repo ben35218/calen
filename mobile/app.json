@@ -8,7 +8,7 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": false,
+      "supportsTablet": true,
       "bundleIdentifier": "app.householdcalendar.mobile",
       "appleTeamId": "RXV5LML9T5",
       "associatedDomains": [
