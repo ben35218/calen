@@ -184,6 +184,42 @@ describe('revalidateCalendar', () => {
   });
 });
 
+describe('wedge recovery (Mac sleep can freeze a request or a timer)', () => {
+  it('abandons an in-flight pass that never settles and starts a fresh one', async () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(2_000_000);
+    records.syncRecords.mockReturnValueOnce(new Promise(() => {})); // hangs forever
+    void calendarData.revalidateCalendar();
+    await settle();
+    expect(records.syncRecords).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(2_000_000 + 5_000);
+    void calendarData.revalidateCalendar(); // still joins the young pass
+    await settle();
+    expect(records.syncRecords).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(2_000_000 + 120_000);
+    await calendarData.revalidateCalendar(); // past the stall limit → fresh pass
+    expect(records.syncRecords).toHaveBeenCalledTimes(2);
+    now.mockRestore();
+  });
+
+  it('replaces a parked revalidate timer that is long past due', () => {
+    jest.useFakeTimers();
+    try {
+      const now = jest.spyOn(Date, 'now').mockReturnValue(3_000_000);
+      const spy = jest.spyOn(globalThis, 'setTimeout');
+      calendarData.scheduleRevalidate();
+      calendarData.scheduleRevalidate(); // coalesced into the parked timer
+      expect(spy).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(3_000_000 + 60_000); // the timer never fired
+      calendarData.scheduleRevalidate();
+      expect(spy).toHaveBeenCalledTimes(2);
+      now.mockRestore();
+      spy.mockRestore();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
 describe('loadCalendarData', () => {
   it('passes the sync mode through and still applies the chokepoint filters', async () => {
     const { getAccessibleCustomCalendarIds } = require('../calendarPrefs');
