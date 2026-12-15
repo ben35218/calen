@@ -85,14 +85,21 @@ let lastRevalidatedAt = 0;
 // Floor between passes: an invalidation-triggered refetch re-enters here, and
 // several views mounting in quick succession must not each start a full pull.
 const REVALIDATE_MIN_INTERVAL_MS = 10_000;
+// An in-flight pass older than this is treated as hung (see revalidateCalendar).
+const REVALIDATE_STALL_MS = 90_000;
+let revalidatingSince = 0;
 
 // Pull the server truth (records feed + grocery settings + trips) behind the
 // already-painted replica, and invalidate the ['calendar'] queries only when
 // something actually changed — unchanged passes end quietly, which is also what
 // keeps the invalidate → refetch → revalidate cycle from spinning.
 export function revalidateCalendar(): Promise<void> {
-  if (revalidating) return revalidating;
+  // A pass that never settles (a request the OS left hanging across a Mac
+  // sleep) must not wedge sync for the rest of the session: past the stall
+  // limit it's abandoned and a fresh pass starts.
+  if (revalidating && Date.now() - revalidatingSince < REVALIDATE_STALL_MS) return revalidating;
   if (Date.now() - lastRevalidatedAt < REVALIDATE_MIN_INTERVAL_MS) return Promise.resolve();
+  revalidatingSince = Date.now();
   revalidating = (async () => {
     const cached = await readGroceryCache();
     const [recs, grocery, tripsRes] = await Promise.all([
@@ -106,10 +113,12 @@ export function revalidateCalendar(): Promise<void> {
       (tripsRes?.changed ?? false);
     lastRevalidatedAt = Date.now();
     if (changed) queryClient.invalidateQueries({ queryKey: ['calendar'] });
-  })().finally(() => {
-    revalidating = null;
+  })();
+  const pass: Promise<void> = revalidating.finally(() => {
+    if (revalidating === pass) revalidating = null;
   });
-  return revalidating;
+  revalidating = pass;
+  return pass;
 }
 
 // Poke-friendly revalidation: a server poke (socket message, reconnect,
@@ -119,17 +128,22 @@ export function revalidateCalendar(): Promise<void> {
 // that one pending pass. Staleness after a poke is therefore bounded by
 // REVALIDATE_MIN_INTERVAL_MS, never unbounded.
 let pendingRevalidate: ReturnType<typeof setTimeout> | null = null;
+let pendingDueAt = 0;
 
 export function scheduleRevalidate(): void {
-  if (pendingRevalidate) return;
+  // A parked timer that is well past due never fired (timers can be frozen
+  // across a Mac sleep) — replace it rather than letting it swallow every poke.
+  if (pendingRevalidate && Date.now() - pendingDueAt < 5_000) return;
+  if (pendingRevalidate) clearTimeout(pendingRevalidate);
   const wait = Math.max(0, REVALIDATE_MIN_INTERVAL_MS - (Date.now() - lastRevalidatedAt));
+  pendingDueAt = Date.now() + wait;
   pendingRevalidate = setTimeout(() => {
     pendingRevalidate = null;
     // A pass already in flight may have queried the server BEFORE the poke's
     // write landed — joining it could still miss the change. Re-schedule after
     // it settles instead (that trailing pass waits out the floor, so this
     // converges rather than spins).
-    const inFlight = revalidating;
+    const inFlight = revalidating && Date.now() - revalidatingSince < REVALIDATE_STALL_MS ? revalidating : null;
     if (inFlight) {
       void inFlight.then(() => scheduleRevalidate());
       return;
