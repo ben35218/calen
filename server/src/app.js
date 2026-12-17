@@ -49,6 +49,7 @@ const adminRoutes = require('./routes/admin');
 const adminAnalyticsRoutes = require('./routes/adminAnalytics');
 const adminEmailRoutes = require('./routes/adminEmail');
 const adminQaRoutes = require('./routes/adminQa');
+const simaAdminRoutes = require('./routes/simaAdmin');
 
 // Patch the Anthropic SDK once so one-shot AI calls auto-record token usage
 // against the weekly budget (see services/aiUsage.js). Streaming chat records
@@ -178,6 +179,10 @@ app.use('/api/admin/email', adminEmailRoutes);
 app.use('/api/admin/qa', adminQaRoutes);
 // Admin-only ops surfaces (users, E2EE readiness, audit log). requireAdmin-gated.
 app.use('/api/admin', adminRoutes);
+
+// SI Master App admin contract (portal + Iris as a linked device). Token-gated
+// inside the router; every route 404s while SIMA_ADMIN_TOKEN is unset.
+app.use('/sima-admin', simaAdminRoutes);
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 

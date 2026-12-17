@@ -94,6 +94,10 @@ const RULES = [
   { re: /^(server\/src\/routes\/ecards\.js|server\/src\/models\/ECard\.js)/, specs: ['specs/features/calendar.md'],
     tests: /^server\/src\/test\/ecards\./ },
 
+  // SI Master App admin contract (/sima-admin): the portal + Iris as a linked device.
+  { re: /^server\/src\/routes\/simaAdmin(Manifest)?\.js$/, specs: ['specs/platform/sima-admin.md'],
+    tests: /^server\/src\/test\/simaAdmin\./ },
+
   // Broad fallbacks — a route or model with no more-specific owner still owns the platform specs.
   { re: /^server\/src\/routes\//, specs: ['specs/platform/api-reference.md'] },
   { re: /^server\/src\/models\//, specs: ['specs/platform/data-model.md'] },
