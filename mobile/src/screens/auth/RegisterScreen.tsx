@@ -177,11 +177,11 @@ export default function RegisterScreen() {
 
 const styles = StyleSheet.create({
   wordmark: { width: 240, height: 95, marginBottom: spacing.sm },
-  // White on the brand-blue auth background (matches authStyles.subtitle) — a
-  // gray hint here is unreadable against the blue.
+  // White on the near-black auth background (matches authStyles.subtitle) — a
+  // gray hint here reads too faint against it.
   methodHint: { color: 'rgba(255,255,255,0.8)', fontSize: 13, textAlign: 'center', marginBottom: spacing.md, lineHeight: 18 },
   altLink: { textAlign: 'center', marginTop: spacing.md },
   // Quieter than methodHint — a footnote about the recovery-code step, on the
-  // brand-blue auth background.
+  // near-black auth background.
   recoveryHeads: { color: 'rgba(255,255,255,0.7)', fontSize: 12, textAlign: 'center', marginTop: spacing.lg, lineHeight: 17 },
 });

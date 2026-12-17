@@ -190,67 +190,6 @@ function encodeIco(pngs) {
   return Buffer.concat([dir, ...pngs.map((p) => p.buf)]);
 }
 
-/* ---------- contour trace → SVG path ---------- */
-function traceGlyph(img) {
-  const { w, h } = img;
-  const on = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    const r = img.data[i * 4], b = img.data[i * 4 + 2];
-    on[i] = b - r > 40 ? 1 : 0;
-  }
-  const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : on[y * w + x]);
-  const seen = new Uint8Array(w * h);
-  const contours = [];
-  // Moore-neighbour tracing, one contour per component (glyphs here have no holes).
-  const NB = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (!at(x, y) || seen[y * w + x]) continue;
-      if (at(x, y - 1)) continue; // not a top edge
-      const pts = [];
-      // dir is the last step's direction; the backtrack is (dir+4)%8. Seeding
-      // dir=2 (S) puts the backtrack due north — where we know there is no ink.
-      let cx = x, cy = y, dir = 2;
-      const startX = x, startY = y;
-      let guard = 0;
-      do {
-        pts.push([cx, cy]);
-        seen[cy * w + cx] = 1;
-        let found = false;
-        for (let k = 0; k < 8; k++) {
-          const d = (dir + 5 + k) % 8; // start scanning from backtrack+1
-          const nx = cx + NB[d][0], ny = cy + NB[d][1];
-          if (at(nx, ny)) { cx = nx; cy = ny; dir = d; found = true; break; }
-        }
-        if (!found) break;
-      } while ((cx !== startX || cy !== startY) && ++guard < w * h * 4);
-      // flood the component so we don't restart inside it
-      const stack = [[x, y]];
-      while (stack.length) {
-        const [px, py] = stack.pop();
-        if (!at(px, py) || seen[py * w + px] === 2) continue;
-        seen[py * w + px] = 2;
-        stack.push([px + 1, py], [px - 1, py], [px, py + 1], [px, py - 1]);
-      }
-      if (pts.length > 32) contours.push(pts);
-    }
-  }
-  return contours;
-}
-function rdp(pts, eps) {
-  if (pts.length < 3) return pts;
-  const [ax, ay] = pts[0], [bx, by] = pts[pts.length - 1];
-  let idx = -1, max = 0;
-  const dx = bx - ax, dy = by - ay;
-  const len = Math.hypot(dx, dy) || 1;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const d = Math.abs((pts[i][0] - ax) * dy - (pts[i][1] - ay) * dx) / len;
-    if (d > max) { max = d; idx = i; }
-  }
-  if (max <= eps) return [pts[0], pts[pts.length - 1]];
-  return [...rdp(pts.slice(0, idx + 1), eps).slice(0, -1), ...rdp(pts.slice(idx), eps)];
-}
-
 /* ================= run ================= */
 const icon = decodePng(path.join(ROOT, 'mobile/assets/icon.png'));
 const wordmark = decodePng(path.join(ROOT, 'mobile/assets/calen-wordmark.png'));
@@ -263,35 +202,25 @@ for (const [name, size] of [['apple-touch-icon.png', 180], ['icon-192.png', 192]
 const icoPngs = [16, 32, 48].map((size) => ({ size, buf: encodePng(applySquircle(resize(icon, size, size))) }));
 fs.writeFileSync(path.join(OUT, 'favicon.ico'), encodeIco(icoPngs));
 
-// 3. Vector favicon traced from the same artwork.
-const contours = traceGlyph(icon);
-const d = contours
-  .map((c) => rdp(c, 1.6))
-  .map((c) => 'M' + c.map(([x, y]) => `${x} ${y}`).join('L') + 'Z')
-  .join('');
+// 3. Vector favicon: the app icon's "31" (the same outline the original icon
+// was drawn from) in white on the near-black tile, with the SI Master App
+// slash cut through it — kept as a vector constant rather than traced, so the
+// cut stays crisp at every size.
+const MARK_31 = 'M368 213L407 213L433 216L465 224L492 236L521 256L538 273L556 299L568 327L575 362L575 397L567 434L558 454L546 471L529 487L510 499L532 516L546 530L560 549L572 574L581 611L583 654L578 686L567 716L545 749L530 764L505 782L486 792L457 802L401 810L336 806L287 792L262 779L241 764L226 750L210 729L199 708L192 688L185 650L185 628L189 626L299 627L305 662L315 681L335 698L364 708L403 709L427 703L441 695L452 684L463 665L468 643L466 616L456 590L440 572L418 559L397 553L382 551L315 551L313 548L313 460L315 457L377 457L411 452L438 439L456 419L462 403L464 381L459 356L449 338L434 324L419 317L398 313L363 315L339 323L317 341L306 364L303 388L195 389L192 387L195 348L205 314L221 285L247 257L273 239L299 227L330 218L367 214ZM690 223L799 223L803 226L802 798L689 799L687 797L687 355L682 352L603 353L589 352L587 348L590 336L681 230L689 224Z';
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Calen">
-<defs>
-<linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#e7edf5"/></linearGradient>
-<linearGradient id="g" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop offset="0" stop-color="#61a1e7"/><stop offset="1" stop-color="#3d73b2"/></linearGradient>
-</defs>
-<rect width="1024" height="1024" rx="228" fill="url(#b)"/>
-<path fill="url(#g)" d="${d}"/>
+<defs><mask id="cut"><rect width="1024" height="1024" fill="#fff"/><line x1="192" y1="864" x2="864" y2="160" stroke="#000" stroke-width="48"/></mask></defs>
+<rect width="1024" height="1024" rx="228" fill="#0a0a0a"/>
+<path fill="#fff" mask="url(#cut)" d="${MARK_31}"/>
 </svg>
 `;
 fs.writeFileSync(path.join(OUT, 'icon.svg'), svg);
 
-// 4. Open Graph card: app icon + white wordmark on the brand gradient.
+// 4. Open Graph card: app icon + white wordmark on a flat dark field, one
+// step lighter than the icon's near-black tile so the tile still reads.
 const OW = 1200, OH = 630;
 const og = Buffer.alloc(OW * OH * 4);
-for (let y = 0; y < OH; y++) {
-  for (let x = 0; x < OW; x++) {
-    const t = Math.min(1, Math.max(0, (x / OW) * 0.45 + (y / OH) * 0.55));
-    const d0 = (y * OW + x) * 4;
-    og[d0] = Math.round(0x63 + (0x3b - 0x63) * t);
-    og[d0 + 1] = Math.round(0xa2 + (0x7f - 0xa2) * t);
-    og[d0 + 2] = Math.round(0xe8 + (0xc9 - 0xe8) * t);
-    og[d0 + 3] = 255;
-  }
+for (let i = 0; i < OW * OH; i++) {
+  og[i * 4] = 0x1c; og[i * 4 + 1] = 0x1c; og[i * 4 + 2] = 0x1e; og[i * 4 + 3] = 255;
 }
 function blit(dst, dw, dh, src, ox, oy) {
   for (let y = 0; y < src.h; y++) {
@@ -330,5 +259,4 @@ blit(og, OW, OH, mark, Math.round((OW - mark.w) / 2), top);
 blit(og, OW, OH, wm, Math.round((OW - wmW) / 2), top + mark.h + gap);
 fs.writeFileSync(path.join(OUT, 'og-image.png'), encodePng({ w: OW, h: OH, data: og }, { opaque: true }));
 
-console.log('contours:', contours.map((c) => c.length), '→ path chars', d.length);
 console.log('written:', fs.readdirSync(OUT).join(' '));

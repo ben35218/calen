@@ -3,6 +3,10 @@
 export const colors = {
   primary: '#4F9DF5',
   primaryDark: '#3B82D6',
+  // The brand's near-black — the app icon tile, the launch screen and the
+  // pre-auth screens behind it, matched to the SI Master App icon's ink so
+  // launch → sign-in is one continuous field.
+  brand: '#0A0A0A',
   background: '#121212',
   surface: '#1E1E1E',
   // Floating chrome over near-black canvases (the calendar FABs/pills): a black
