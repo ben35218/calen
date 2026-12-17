@@ -29,6 +29,6 @@ export function AuthScaffold({ children }: { children: React.ReactNode }) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.primary },
+  container: { flex: 1, backgroundColor: colors.brand },
   content: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: spacing.lg },
 });

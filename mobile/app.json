@@ -110,7 +110,7 @@
     "android": {
       "package": "app.householdcalendar.mobile",
       "adaptiveIcon": {
-        "backgroundColor": "#F3F6FA",
+        "backgroundColor": "#0A0A0A",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -133,7 +133,7 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 320,
           "resizeMode": "contain",
-          "backgroundColor": "#4F9DF5"
+          "backgroundColor": "#0A0A0A"
         }
       ],
       "expo-secure-store",

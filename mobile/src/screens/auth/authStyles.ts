@@ -2,10 +2,11 @@ import { StyleSheet, Platform } from 'react-native';
 import { colors, spacing } from '../../theme';
 
 // Shared look for the pre-auth screens (Login / Register / Forgot password).
-// They sit on the brand-blue background, so text, links, and inputs are all
+// They sit on the brand near-black (`colors.brand`, the launch screen's color, so
+// launch → sign-in reads as one field), with text, links, and inputs in
 // white/translucent-white rather than the app's dark-theme tokens.
 export const authStyles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.primary },
+  container: { flex: 1, backgroundColor: colors.brand },
   inner: { flex: 1, justifyContent: 'center', padding: spacing.lg },
   header: { alignItems: 'center', marginBottom: spacing.xl },
   title: { fontSize: 24, fontWeight: '700', color: '#fff', marginTop: spacing.sm },
@@ -22,9 +23,9 @@ export const authStyles = StyleSheet.create({
   },
 });
 
-// Common props for an <Input> on the blue auth background. The clear ✕ is
-// tinted the same translucent white as the placeholder — the app's muted grey
-// reads as a dirty smudge against the brand blue.
+// Common props for an <Input> on the near-black auth background. The clear ✕
+// is tinted the same translucent white as the placeholder so it matches the
+// field's other light-on-dark chrome.
 export const authInputProps = {
   labelStyle: authStyles.inputLabel,
   style: authStyles.inputField,
@@ -32,9 +33,9 @@ export const authInputProps = {
   clearColor: 'rgba(255,255,255,0.55)',
 } as const;
 
-// The primary CTA sits on the blue background, so tint its fill darker to keep
-// it distinct; ghost buttons get a white outline + label.
-export const AUTH_PRIMARY_BTN_COLOR = colors.primaryDark;
+// The primary CTA is the one spot of blue on the near-black background, so it
+// takes the full app-primary fill; ghost buttons get a white outline + label.
+export const AUTH_PRIMARY_BTN_COLOR = colors.primary;
 export const AUTH_GHOST_BTN_COLOR = '#fff';
 
 // `Platform` re-exported so screens can keep a single import for the shared
