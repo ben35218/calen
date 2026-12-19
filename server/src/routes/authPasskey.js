@@ -16,13 +16,17 @@
 //                     android:apk-key-hash:<hash> origin for Play builds.
 
 const express = require('express');
-const {
-  generateRegistrationOptions,
-  verifyRegistrationResponse,
-  generateAuthenticationOptions,
-  verifyAuthenticationResponse,
-} = require('@simplewebauthn/server');
-const { isoBase64URL } = require('@simplewebauthn/server/helpers');
+// @simplewebauthn/server loads on first use: passkey ceremonies are rare, and the
+// library is several MB of resident memory on a server shared with other apps.
+const webauthn = () => require('@simplewebauthn/server');
+const generateRegistrationOptions = (...a) => webauthn().generateRegistrationOptions(...a);
+const verifyRegistrationResponse = (...a) => webauthn().verifyRegistrationResponse(...a);
+const generateAuthenticationOptions = (...a) => webauthn().generateAuthenticationOptions(...a);
+const verifyAuthenticationResponse = (...a) => webauthn().verifyAuthenticationResponse(...a);
+const isoBase64URL = {
+  toBuffer: (...a) => require('@simplewebauthn/server/helpers').isoBase64URL.toBuffer(...a),
+  fromBuffer: (...a) => require('@simplewebauthn/server/helpers').isoBase64URL.fromBuffer(...a),
+};
 const crypto = require('crypto');
 const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
