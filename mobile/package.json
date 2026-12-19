@@ -82,5 +82,10 @@
       "node_modules/(?!((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@household/.*))"
     ]
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "@expo/plist@0.0.18": {
+      "@xmldom/xmldom": "^0.8.15"
+    }
+  }
 }
