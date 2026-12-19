@@ -62,6 +62,27 @@ export function ensureCovers(w: MonthWindow, target: YearMonth, margin = 1): Mon
   return start === w.start && end === w.end ? w : { start, end };
 }
 
+// The top fraction of a screen that counts as "at the past edge".
+export const PAST_EDGE_ZONE = 0.5;
+
+// One scroll event's verdict on growing the past edge. Driven from the grid's
+// own scroll events (not FlatList's onStartReached, which re-fires on every
+// content-size change against a stale offset — each prepend then read as
+// "still at the top" and prepended again, spinning the header month back
+// through the years). One extension per visit to the top zone: after firing,
+// the next needs a scroll event that has LEFT the zone. `blocked` (pinned to
+// today, density switch in flight) holds the arm without firing.
+export function pastEdgeStep(
+  armed: boolean,
+  y: number,
+  viewportH: number,
+  blocked: boolean,
+): { armed: boolean; extend: boolean } {
+  if (y > viewportH * PAST_EDGE_ZONE) return { armed: true, extend: false };
+  if (!armed || blocked) return { armed, extend: false };
+  return { armed: false, extend: true };
+}
+
 export function monthsIn(w: MonthWindow): YearMonth[] {
   const out: YearMonth[] = [];
   for (let i = ymIndex(w.start); i <= ymIndex(w.end); i++) {

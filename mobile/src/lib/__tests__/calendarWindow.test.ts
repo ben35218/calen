@@ -11,6 +11,7 @@ import {
   mergeCalendarChunks,
   monthRange,
   monthsIn,
+  pastEdgeStep,
   ymIndex,
   ymKey,
   EXTEND_MONTHS,
@@ -102,6 +103,28 @@ describe('window math', () => {
     });
     const merged = mergeCalendarChunks(chunks);
     expect(merged.events.map((e) => e._id)).toEqual(['e-last-day']);
+  });
+});
+
+describe('pastEdgeStep', () => {
+  const H = 800;
+  it('extends once on entering the top zone, then waits to leave it', () => {
+    let s = pastEdgeStep(true, 100, H, false);
+    expect(s).toEqual({ armed: false, extend: true });
+    // A content-size re-check at a stale near-top offset must NOT chain.
+    s = pastEdgeStep(s.armed, 50, H, false);
+    expect(s).toEqual({ armed: false, extend: false });
+    s = pastEdgeStep(s.armed, 0, H, false);
+    expect(s.extend).toBe(false);
+  });
+  it('re-arms once a scroll has left the zone (an anchored prepend)', () => {
+    let s = pastEdgeStep(false, 5000, H, false);
+    expect(s).toEqual({ armed: true, extend: false });
+    s = pastEdgeStep(s.armed, 200, H, false);
+    expect(s.extend).toBe(true);
+  });
+  it('never extends while blocked (pinned to today / density switch), keeping the arm', () => {
+    expect(pastEdgeStep(true, 0, H, true)).toEqual({ armed: true, extend: false });
   });
 });
 

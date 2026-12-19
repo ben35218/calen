@@ -12,7 +12,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { CalendarData, CalendarEvent, CalendarOccasion, Chore, Task } from '../../api';
 import { expandCalendarRange, loadCalendarWindowSources } from '../../lib/calendarData';
 import {
-  MonthWindow, YearMonth, initialWindow, extendPast, extendFuture, ensureCovers,
+  MonthWindow, YearMonth, initialWindow, extendPast, extendFuture, ensureCovers, pastEdgeStep,
   monthsIn, monthRange, ymKey, mergeCalendarChunks,
 } from '../../lib/calendarWindow';
 import { monthBlockWeeks, cellItemSpace, clipBars, fitCellChips, fitIconRow, weekLayout, type WeekCoreMetrics } from '../../lib/monthGrid';
@@ -222,7 +222,7 @@ const CalendarGrid = React.memo(forwardRef<TodayHandle, {
   // renders its own Sunday-first grid and blanks the neighbouring month's days,
   // so a boundary week appears in BOTH blocks — the layout Apple Calendar uses,
   // and what puts real whitespace between months instead of running them
-  // together. `curIdx`/`initialScrollIndex` are seeded from the built rows below.
+  // together. `curKey`/`initialScrollIndex` are seeded from the built rows below.
   const blocks = useMemo(() => monthBlockWeeks(win), [win]);
 
   // background sync: paint instantly from the local replica; the server pull
@@ -381,7 +381,7 @@ const CalendarGrid = React.memo(forwardRef<TodayHandle, {
     return { chipEventsByDate, occasionsByDate, tasksByDate, choresByDate, recipesByDate, groceryDates };
   }, [data, visibility]);
 
-  const { weeks, offsets, todayWeekOffset, todayIndex } = useMemo(() => {
+  const { weeks, offsets, todayWeekOffset, todayIndex, todayInWindow } = useMemo(() => {
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 
@@ -517,20 +517,29 @@ const CalendarGrid = React.memo(forwardRef<TodayHandle, {
     const tIdx = weeksR.findIndex((w) => w.cells.some((c) => c.isToday));
     const twOff = tIdx >= 0 ? offs[tIdx] : 0;
 
-    return { weeks: weeksR, offsets: offs, todayWeekOffset: twOff, todayIndex: Math.max(0, tIdx) };
+    return { weeks: weeksR, offsets: offs, todayWeekOffset: twOff, todayIndex: Math.max(0, tIdx), todayInWindow: tIdx >= 0 };
   }, [srcQ.data, holidayCals, buckets, visData, holidaysByDate, visibility, blocks, charsPerLine, calColors, callStatus, density, forecastByDate]);
 
   // The row the grid opens on (today's), captured once — the list's
   // initialScrollIndex must not change identity as the window grows.
   const initialIdxRef = useRef(-1);
   if (initialIdxRef.current < 0) initialIdxRef.current = todayIndex;
-  // Which row sits under the sticky header. Seeded from today's row so the
-  // first frame's label matches where initialScrollIndex puts the grid.
-  const [curIdx, setCurIdx] = useState(() => todayIndex);
+  // Which row sits under the sticky header — by row KEY, not index. A
+  // past-edge extension prepends rows and shifts every index at once, so an
+  // index held across that render silently renamed the month under the header
+  // (six months back per extension). Seeded from today's row so the first
+  // frame's label matches where initialScrollIndex puts the grid.
+  const [curKey, setCurKey] = useState(() => weeks[todayIndex]?.key ?? '');
+  const curIdx = useMemo(() => {
+    const i = weeks.findIndex((w) => w.key === curKey);
+    return i >= 0 ? i : todayIndex;
+  }, [weeks, curKey, todayIndex]);
 
   // Place today's week at the top of the viewport, just below the sticky header.
+  // Never when today is outside the window: offset 0 is the past edge, and
+  // snapping there would re-trigger the past extension on every re-measure.
   const goToday = (animated = true) =>
-    listRef.current?.scrollToOffset({
+    todayInWindow && listRef.current?.scrollToOffset({
       offset: Math.max(0, topPad + todayWeekOffset - headerH),
       animated,
     });
@@ -576,17 +585,33 @@ const CalendarGrid = React.memo(forwardRef<TodayHandle, {
       if (offsets[i] <= y + 1) idx = i;
       else break;
     }
-    if (idx !== curIdx) setCurIdx(idx);
+    const key = weeks[idx]?.key;
+    if (key && key !== curKey) setCurKey(key);
+    maybeExtendPast(y, e.nativeEvent.layoutMeasurement.height);
   };
 
   // ── Unbounded scroll: nearing either edge grows the window. One extension
-  // per edge at a time — the guard ref resets only when that edge actually
-  // moves, so a burst of onStart/EndReached callbacks can't stack extensions.
-  // Upward growth is anchored by maintainVisibleContentPosition (below): the
-  // prepended weeks extend the content above the viewport without a jump.
-  const extendingPast = useRef(false);
+  // per edge at a time. Upward growth is anchored by
+  // maintainVisibleContentPosition (below): the prepended weeks extend the
+  // content above the viewport without a jump.
+  //
+  // The past edge is driven from our own scroll events, not onStartReached.
+  // The list re-checks onStartReached when the content grows, against a scroll
+  // offset that hasn't yet caught up with the anchoring — so every prepend
+  // looked like "still at the top" and prepended again, sweeping the header
+  // month back through the years. Now one extension fires on entering the top
+  // zone, and the next one needs a scroll event that has LEFT the zone first
+  // (an anchored prepend leaves it at once; a failed anchor can't chain).
+  // It also never grows while the today pin owns the scroll position: the pin
+  // re-snapping to today's new offset plus the anchoring double-compensated a
+  // prepend and walked the viewport back into the new rows.
+  const pastArmed = useRef(true);
+  const maybeExtendPast = (y: number, viewportH: number) => {
+    const step = pastEdgeStep(pastArmed.current, y, viewportH, pinnedToToday.current || switchingDensity);
+    pastArmed.current = step.armed;
+    if (step.extend) setWin((w) => extendPast(w));
+  };
   const extendingFuture = useRef(false);
-  useEffect(() => { extendingPast.current = false; }, [win.start.year, win.start.month]);
   useEffect(() => { extendingFuture.current = false; }, [win.end.year, win.end.month]);
 
   // ── Density switch keeps its place. A switch re-heights every week row at
@@ -623,7 +648,7 @@ const CalendarGrid = React.memo(forwardRef<TodayHandle, {
         const frac = Math.min(1, Math.max(0, (p - prev.offsets[i]) / (old.height || 1)));
         const y = Math.max(0, topPad + offsets[j] + frac * weeks[j].height - headerH);
         scrollY.current = y;
-        setCurIdx(j);
+        setCurKey(weeks[j].key);
         listRef.current?.scrollToOffset({ offset: y, animated: false });
       }
     }
@@ -631,12 +656,6 @@ const CalendarGrid = React.memo(forwardRef<TodayHandle, {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [density, weeks, offsets]);
 
-  const onStartReached = () => {
-    if (switchingDensity) return;
-    if (extendingPast.current) return;
-    extendingPast.current = true;
-    setWin((w) => extendPast(w));
-  };
   const onEndReached = () => {
     if (switchingDensity) return;
     if (extendingFuture.current) return;
@@ -668,7 +687,7 @@ const CalendarGrid = React.memo(forwardRef<TodayHandle, {
     const idx = weeks.findIndex((w) => w.ym.year === t.year && w.ym.month === t.month);
     if (idx < 0) return;
     pendingJump.current = null;
-    setCurIdx(idx);
+    setCurKey(weeks[idx].key);
     const y = Math.max(0, topPad + offsets[idx] - headerH);
     scrollY.current = y;
     listRef.current?.scrollToOffset({ offset: y, animated: false });
@@ -730,8 +749,6 @@ const CalendarGrid = React.memo(forwardRef<TodayHandle, {
         // beat after the data that caused them, and the offsets effect can run
         // before the list has laid the new heights out.
         onContentSizeChange={() => { if (pinnedToToday.current) goToday(false); }}
-        onStartReached={onStartReached}
-        onStartReachedThreshold={0.5}
         onEndReached={onEndReached}
         onEndReachedThreshold={2}
         // Off for the one commit a density switch re-heights every row (see
