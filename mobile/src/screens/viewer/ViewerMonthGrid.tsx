@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { CalendarData, CalendarEvent } from '../../api';
 import { expandCalendarRange, type CalendarWindowSources } from '../../lib/calendarData';
 import {
-  MonthWindow, YearMonth, initialWindow, extendPast, extendFuture, ensureCovers,
+  MonthWindow, YearMonth, initialWindow, extendPast, extendFuture, ensureCovers, pastEdgeStep,
   monthsIn, monthRange, ymKey, mergeCalendarChunks,
 } from '../../lib/calendarWindow';
 import { monthBlockWeeks, cellItemSpace, clipBars, fitCellChips } from '../../lib/monthGrid';
@@ -161,7 +161,7 @@ const ViewerMonthGrid = forwardRef<ViewerGridHandle, {
   // already-built weeks' content unchanged, so validity keys on the inputs and
   // unchanged rows keep their object identity (letting memoized rows bail out).
   const weekRowCache = useRef<{ sig: unknown[]; map: Map<string, RenderWeek> }>({ sig: [], map: new Map() });
-  const { weeks, offsets, todayWeekOffset, todayIndex } = useMemo(() => {
+  const { weeks, offsets, todayWeekOffset, todayIndex, todayInWindow } = useMemo(() => {
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 
@@ -248,6 +248,7 @@ const ViewerMonthGrid = forwardRef<ViewerGridHandle, {
       offsets: offs,
       todayWeekOffset: tIdx >= 0 ? offs[tIdx] : 0,
       todayIndex: Math.max(0, tIdx),
+      todayInWindow: tIdx >= 0,
     };
   }, [events, calendars, barData, blocks, charsPerLine]);
 
@@ -255,12 +256,18 @@ const ViewerMonthGrid = forwardRef<ViewerGridHandle, {
   // must not change as the window grows.
   const initialIdxRef = useRef(-1);
   if (initialIdxRef.current < 0) initialIdxRef.current = todayIndex;
-  // Which row sits under the sticky header, seeded from today's row.
-  const [curIdx, setCurIdx] = useState(() => todayIndex);
+  // Which row sits under the sticky header, by row KEY (a prepend shifts every
+  // index), seeded from today's row. Same rule as CalendarScreen.
+  const [curKey, setCurKey] = useState(() => weeks[todayIndex]?.key ?? '');
+  const curIdx = useMemo(() => {
+    const i = weeks.findIndex((w) => w.key === curKey);
+    return i >= 0 ? i : todayIndex;
+  }, [weeks, curKey, todayIndex]);
 
   // Place today's week at the top of the viewport, just below the sticky header.
+  // (Never when today is outside the window — offset 0 is the past edge.)
   const goToday = (animated = true) =>
-    listRef.current?.scrollToOffset({ offset: Math.max(0, topPad + todayWeekOffset - headerH), animated });
+    todayInWindow && listRef.current?.scrollToOffset({ offset: Math.max(0, topPad + todayWeekOffset - headerH), animated });
 
   // Opens on today and STAYS on today until the viewer moves it themselves —
   // the same anchor rule (and the same reason) as the unlocked grid: a cold
@@ -282,14 +289,21 @@ const ViewerMonthGrid = forwardRef<ViewerGridHandle, {
       if (offsets[i] <= y + 1) idx = i;
       else break;
     }
-    if (idx !== curIdx) setCurIdx(idx);
+    const key = weeks[idx]?.key;
+    if (key && key !== curKey) setCurKey(key);
+    // Past edge: driven from our own scroll events, re-armed only once a scroll
+    // has left the top zone, and never while pinned to today — onStartReached
+    // re-fired on every prepend against a stale offset and ran the grid back
+    // through the years (see CalendarScreen).
+    const step = pastEdgeStep(pastArmed.current, y, e.nativeEvent.layoutMeasurement.height, pinnedToToday.current);
+    pastArmed.current = step.armed;
+    if (step.extend) setWin((w) => extendPast(w));
   };
 
   // Unbounded scroll: nearing either edge grows the window. One extension per
-  // edge at a time — the guard resets only when that edge actually moves.
-  const extendingPast = useRef(false);
+  // edge at a time — the future guard resets only when that edge moves.
+  const pastArmed = useRef(true);
   const extendingFuture = useRef(false);
-  useEffect(() => { extendingPast.current = false; }, [win.start.year, win.start.month]);
   useEffect(() => { extendingFuture.current = false; }, [win.end.year, win.end.month]);
 
   // Month/year quick jump: grow the window to cover the target, then teleport
@@ -308,7 +322,7 @@ const ViewerMonthGrid = forwardRef<ViewerGridHandle, {
     const idx = weeks.findIndex((w) => w.ym.year === t.year && w.ym.month === t.month);
     if (idx < 0) return;
     pendingJump.current = null;
-    setCurIdx(idx);
+    setCurKey(weeks[idx].key);
     listRef.current?.scrollToOffset({ offset: Math.max(0, topPad + offsets[idx] - headerH), animated: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jumpSeq, weeks, offsets]);
@@ -371,12 +385,6 @@ const ViewerMonthGrid = forwardRef<ViewerGridHandle, {
         // scroll — and a re-measure while still pinned re-snaps to today.
         onScrollBeginDrag={unpin}
         onContentSizeChange={() => { if (pinnedToToday.current) goToday(false); }}
-        onStartReached={() => {
-          if (extendingPast.current) return;
-          extendingPast.current = true;
-          setWin((w) => extendPast(w));
-        }}
-        onStartReachedThreshold={0.5}
         onEndReached={() => {
           if (extendingFuture.current) return;
           extendingFuture.current = true;
