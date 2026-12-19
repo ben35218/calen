@@ -1,7 +1,10 @@
 const fs = require('fs');
 const path = require('path');
 const Anthropic = require('@anthropic-ai/sdk');
-const { PDFParse } = require('pdf-parse');
+// pdf-parse pulls in pdfjs and the @napi-rs/canvas native binary (tens of MB of
+// resident memory). Only the manual-import paths use it, so load it on first use
+// instead of at server start (the API shares a 512 MB server with other apps).
+const loadPdfParse = () => require('pdf-parse').PDFParse;
 
 const SYSTEM_PROMPT = `You are an expert at reading owner's manuals and maintenance guides.
 Extract every maintenance task from the provided manual text.
@@ -40,6 +43,7 @@ Rules:
 - If the text is too short or contains no maintenance schedule, return { "tasks": [] }.`;
 
 async function extractTextFromPdfBuffer(buffer) {
+  const PDFParse = loadPdfParse();
   const parser = new PDFParse({ data: buffer });
   await parser.load();
   const result = await parser.getText();

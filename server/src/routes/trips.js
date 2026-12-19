@@ -3,7 +3,8 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const Anthropic = require('@anthropic-ai/sdk');
-const { simpleParser } = require('mailparser');
+// Loaded on first use: only the booking-email import parses mail.
+const simpleParser = (...args) => require('mailparser').simpleParser(...args);
 const Trip = require('../models/Trip');
 const TripItem = require('../models/TripItem');
 const TripInvitation = require('../models/TripInvitation');

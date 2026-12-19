@@ -1,5 +1,7 @@
-const { ImapFlow } = require('imapflow');
-const { simpleParser } = require('mailparser');
+// imapflow and mailparser load on first use: the support inbox is an admin-only
+// screen (and off unless configured), so they stay out of the server's resident memory.
+const loadImapFlow = () => require('imapflow').ImapFlow;
+const simpleParser = (...args) => require('mailparser').simpleParser(...args);
 const nodemailer = require('nodemailer');
 
 // Support-mailbox access (support@householdcalendar.com) for the admin console:
@@ -55,6 +57,7 @@ function getSmtp() {
 // Support volume is admin-click-driven, so a connection per request is simpler
 // and more robust than keeping a long-lived socket alive through idle/restarts.
 async function withImap(fn) {
+  const ImapFlow = loadImapFlow();
   const client = new ImapFlow({
     host: IMAP_HOST,
     port: IMAP_PORT,
